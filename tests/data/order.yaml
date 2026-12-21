@@ -1,0 +1,16 @@
+rules:
+  - id: warn-first
+    match:
+      command_pattern: 'danger'
+    action: warn
+    message: Warned.
+  - id: block-one
+    match:
+      command_pattern: 'danger'
+    action: block
+    message: Blocked one.
+  - id: block-two
+    match:
+      command_pattern: 'danger'
+    action: block
+    message: Blocked two.

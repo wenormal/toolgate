@@ -1,0 +1,22 @@
+rules:
+  - id: anchored-rm
+    tools: [Bash]
+    match:
+      command_pattern: '^\s*rm\s+-rf\b'
+    action: block
+    message: Recursive remove at the start of a command.
+    cite: docs/rules.md
+  - id: both-words
+    tools: [Bash]
+    match:
+      command_pattern_all:
+        - '\bcurl\b'
+        - '\bsh\b'
+    action: block
+    message: Download piped to a shell.
+  - id: only-write
+    tools: [Write]
+    match:
+      command_pattern: 'zzz'
+    action: warn
+    message: Write only.
