@@ -58,3 +58,11 @@ def test_malformed_call_blocks():
     d = decide({"tool": "Bash", "input": {"command": 5}}, RULES)
     assert d.decision == "block"
     assert decide({"input": {}}, RULES).decision == "block"
+
+
+def test_home_wide_scan_blocks_a_written_out_home_folder():
+    home = "/" + "home" + "/" + "user" + "/"
+    rules = load_rules(Path(__file__).parent.parent / "toolgate" / "rules" / "default.yaml")
+    for command in (f"du -sh {home}", f"find {home} -name '*.log'", f"bash -c \"du -sh {home}\""):
+        d = decide(bash(command), rules)
+        assert (d.decision, d.rule_id) == ("block", "no-home-wide-scan"), command
