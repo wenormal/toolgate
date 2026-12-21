@@ -1,0 +1,6 @@
+rules:
+  - id: bad-regex
+    match:
+      command_pattern: "(unclosed"
+    action: block
+    message: m

@@ -1,0 +1,6 @@
+rules:
+  - id: bad-key
+    match:
+      command_regex: "x"
+    action: block
+    message: m

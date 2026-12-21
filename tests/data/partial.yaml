@@ -1,0 +1,11 @@
+rules:
+  - id: ok-first
+    match:
+      command_pattern: "x"
+    action: block
+    message: m
+  - id: bad-second
+    match:
+      command_pattern: "y"
+    action: nope
+    message: m

@@ -1,0 +1,6 @@
+rules:
+  - tools: [Bash]
+    match:
+      command_pattern: "x"
+    action: block
+    message: m

@@ -131,24 +131,86 @@ def _repeats_inside(seq) -> bool:
     return False
 
 
-def _overlapping_branches(seq, ic: bool) -> bool:
-    """True if seq holds an alternation whose branches share a first character."""
-    for op, av in seq:
-        if op == _sre_c.BRANCH:
+_GROUP_PREFIX = re.compile(r"\?(?:P<[^>]*>|<[=!]|[:=!>]|[a-zA-Z\-]+:)")
+_FLAG_GROUP = re.compile(r"\?[a-zA-Z]+\)")
+_BRACES = re.compile(r"\{(\d*)(,?)(\d*)\}")
+
+
+def _scan_groups(pattern: str):
+    """Yield (body, pipe_offsets, repeats) for every group in the source.
+
+    Reading the source, not the parsed tree, keeps alternations the parser
+    would merge, such as (a|a) or (a|ab). repeats is True when the group is
+    followed by a quantifier that allows more than one pass.
+    """
+    stack: list[list] = []  # [body_start, [pipe indices]]
+    i, n = 0, len(pattern)
+    while i < n:
+        ch = pattern[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "[":
+            i += 1
+            if i < n and pattern[i] == "^":
+                i += 1
+            if i < n and pattern[i] == "]":
+                i += 1
+            while i < n and pattern[i] != "]":
+                i += 2 if pattern[i] == "\\" else 1
+            i += 1
+            continue
+        if ch == "(":
+            body = i + 1
+            m = _FLAG_GROUP.match(pattern, body)
+            if m:
+                i = m.end()
+                continue
+            m = _GROUP_PREFIX.match(pattern, body)
+            if m:
+                body = m.end()
+            stack.append([body, []])
+            i = body
+            continue
+        if ch == "|" and stack:
+            stack[-1][1].append(i)
+        elif ch == ")" and stack:
+            body, pipes = stack.pop()
+            rest = pattern[i + 1 :]
+            repeats = rest[:1] in ("*", "+")
+            if rest[:1] == "{":
+                m = _BRACES.match(rest)
+                if m:
+                    lo, comma, hi = m.groups()
+                    repeats = (not hi) if comma else int(lo or 0) > 1
+                    if comma and hi:
+                        repeats = int(hi) > 1
+            yield pattern[body:i], [p - body for p in pipes], repeats
+        i += 1
+
+
+def _overlapping_branches(pattern: str, ic: bool) -> bool:
+    """True if a quantified group holds an alternation whose branches can
+    start with the same character."""
+    groups = list(_scan_groups(pattern))
+    flags = re.IGNORECASE if ic else 0
+    for body, pipes, repeats in groups:
+        if not repeats:
+            continue
+        # Every group inside a repeated group is itself repeated.
+        for inner, ipipes, _ in groups:
+            if inner not in body or not ipipes:
+                continue
+            cuts = [-1] + ipipes + [len(inner)]
             seen: set[int] = set()
-            for branch in av[1]:
-                chars, _ = _first(branch, ic)
+            for lo, hi in zip(cuts, cuts[1:]):
+                try:
+                    chars, _n = _first(_sre_p.parse(inner[lo + 1 : hi], flags), ic)
+                except Exception:
+                    continue
                 if seen & chars:
                     return True
                 seen |= chars
-            if any(_overlapping_branches(b, ic) for b in av[1]):
-                return True
-        elif op in _REPEATS:
-            if _overlapping_branches(av[2], ic):
-                return True
-        elif op == _sre_c.SUBPATTERN:
-            if _overlapping_branches(av[-1], ic):
-                return True
     return False
 
 
@@ -160,8 +222,6 @@ def _find_nested(seq, ic: bool) -> str | None:
             if hi > 1:
                 if _repeats_inside(body):
                     return "nested quantifier (a quantified group holds a quantifier)"
-                if _overlapping_branches(body, ic):
-                    return "overlapping alternation under a quantifier"
             reason = _find_nested(body, ic)
             if reason:
                 return reason
@@ -190,6 +250,8 @@ def lint_regex(pattern: str) -> str | None:
         return f"regex does not compile: {exc}"
     ic = bool(parsed.state.flags & re.IGNORECASE)
     reason = _find_nested(parsed, ic)
+    if reason is None and _overlapping_branches(pattern, ic):
+        reason = "overlapping alternation under a quantifier"
     if reason:
         return f"{reason}: {pattern!r}"
     return None

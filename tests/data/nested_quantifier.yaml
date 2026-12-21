@@ -1,0 +1,6 @@
+rules:
+  - id: nested-plus
+    match:
+      command_pattern: "(a+)+$"
+    action: block
+    message: m

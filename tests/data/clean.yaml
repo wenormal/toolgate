@@ -1,0 +1,23 @@
+rules:
+  - id: no-force-push
+    tools: [Bash]
+    match:
+      command_pattern: 'git\s+push\s+.*--force'
+      command_unless: '--force-with-lease'
+    action: block
+    message: Force push rewrites shared history.
+    cite: docs/rules.md
+  - id: warn-env-write
+    tools: ["*"]
+    match:
+      path_pattern: '(?:^|/)\.env$'
+    action: warn
+    message: Writing an env file.
+  - id: rm-home
+    tools: [Bash]
+    match:
+      command_pattern_all:
+        - '\brm\b'
+        - '(?:~|\$HOME|\$\{HOME\})'
+    action: block
+    message: Do not remove the home folder.

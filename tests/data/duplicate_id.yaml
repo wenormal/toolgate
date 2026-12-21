@@ -1,0 +1,11 @@
+rules:
+  - id: dup
+    match:
+      command_pattern: "x"
+    action: block
+    message: m
+  - id: dup
+    match:
+      command_pattern: "y"
+    action: warn
+    message: m

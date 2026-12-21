@@ -1,0 +1,6 @@
+rules:
+  - id: overlap-alt
+    match:
+      command_pattern: "^(a|ab)*$"
+    action: block
+    message: m

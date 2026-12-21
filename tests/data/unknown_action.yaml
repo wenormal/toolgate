@@ -1,0 +1,6 @@
+rules:
+  - id: bad-action
+    match:
+      command_pattern: "x"
+    action: allow
+    message: m

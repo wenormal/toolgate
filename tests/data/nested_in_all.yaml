@@ -1,0 +1,8 @@
+rules:
+  - id: nested-in-all
+    match:
+      command_pattern_all:
+        - "ok"
+        - "(?:\\s+\\w+)*x"
+    action: warn
+    message: m
