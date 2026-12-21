@@ -182,7 +182,7 @@ def _cmd_test(args) -> int:
             total = fire_n + quiet_n
             problems.append(
                 f"FAIL {rule.id}: {_plural(total, 'fixture')}, needs at least 4"
-                f" ({fire_n} fire, {quiet_n} quiet)"
+                " (2 fire, 2 quiet)"
             )
         status = "FAIL" if problems else "ok"
         rows.append(
