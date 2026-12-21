@@ -1,0 +1,8 @@
+rules:
+  - id: never-delete
+    tools: [delete_file]
+    match:
+      path_pattern: '.+'
+    action: block
+    message: Deleting files is blocked. Move the file to the trash folder instead.
+    cite: docs/rules.md#never-delete
