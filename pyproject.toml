@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "toolgate"
+version = "0.1.0"
+description = "A rule engine that answers allow, warn or block before an agent tool call runs."
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = ["PyYAML>=6"]
+
+[project.scripts]
+toolgate = "toolgate.cli:main"
+
+[tool.setuptools]
+packages = ["toolgate"]
+
+[tool.setuptools.package-data]
+toolgate = ["rules/*.yaml"]
