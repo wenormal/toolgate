@@ -1,8 +1,10 @@
-"""Rule loading and linting."""
+"""Rule loading, linting and the allow, warn or block decision."""
 
 from __future__ import annotations
 
+import os
 import re
+import sys
 from typing import Any
 
 import yaml
@@ -14,7 +16,8 @@ except ImportError:  # Python 3.10
     import sre_constants as _sre_c
     import sre_parse as _sre_p
 
-from .types import Rule, RuleLoadError
+from .normalize import normalize, split_command
+from .types import INPUT_CAP, OVER_CAP_REASON, Decision, Rule, RuleLoadError
 
 MATCH_KEYS = ("command_pattern", "command_pattern_all", "path_pattern", "command_unless")
 ACTIONS = ("block", "warn")
@@ -358,3 +361,110 @@ def load_rules(path) -> list[Rule]:
         seen.add(rule.id)
         rules.append(rule)
     return rules
+
+
+# ---------------------------------------------------------------------------
+# Decision
+# ---------------------------------------------------------------------------
+
+PATH_FIELDS = ("path", "file_path")
+
+
+def _log(line: str) -> None:
+    print(line, file=sys.stderr)
+
+
+def _text_fields(call: dict) -> tuple[Any, dict]:
+    """Return (command, {field: path}) from a tool call, raw and unchecked."""
+    inp = call.get("input")
+    if not isinstance(inp, dict):
+        inp = {}
+    paths = {k: inp[k] for k in PATH_FIELDS if inp.get(k) is not None}
+    return inp.get("command"), paths
+
+
+def _rule_matches(rule: Rule, command: str | None, segments: list[str], paths: list[str]) -> bool:
+    """True if the rule fires. Every key the rule names must hold."""
+    m = rule.match
+    positive = False
+
+    if "command_pattern" in m or "command_pattern_all" in m:
+        positive = True
+        if command is None:
+            return False
+        pattern = m.get("command_pattern")
+        needed = list(m.get("command_pattern_all", ()))
+        # The whole string first, then each segment on its own.
+        for candidate in [command] + segments:
+            if pattern is not None and not re.search(pattern, candidate):
+                continue
+            if all(re.search(p, candidate) for p in needed):
+                break
+        else:
+            return False
+
+    if "path_pattern" in m:
+        positive = True
+        if not any(re.search(m["path_pattern"], p) for p in paths):
+            return False
+
+    if not positive:
+        return False
+    if "command_unless" in m and command is not None:
+        if re.search(m["command_unless"], command):
+            return False
+    return True
+
+
+def decide(call: dict, rules: list[Rule], state: Any = None) -> Decision:
+    """Decide allow, warn or block for one tool call. Never raises on a bad call or a bad rule."""
+    tool = call.get("tool") if isinstance(call, dict) else None
+    command, raw_paths = _text_fields(call) if isinstance(call, dict) else (None, {})
+
+    values = ([command] if command is not None else []) + list(raw_paths.values())
+    if not isinstance(tool, str) or not all(isinstance(v, str) for v in values):
+        return Decision("block", "input-invalid", "tool call is malformed, blocked to be safe", None)
+
+    if any(len(v) > INPUT_CAP for v in values):
+        return _over_cap(rules)
+
+    norm_command = normalize(command) if command is not None else None
+    norm_paths = [os.path.normpath(normalize(v)) for v in raw_paths.values() if v]
+    # NFKC can expand text, so the cap is checked again after folding.
+    if (norm_command is not None and len(norm_command) > INPUT_CAP) or any(
+        len(p) > INPUT_CAP for p in norm_paths
+    ):
+        return _over_cap(rules)
+
+    segments = split_command(norm_command) if norm_command is not None else []
+
+    first_warn: Decision | None = None
+    for rule in rules:
+        if "*" not in rule.tools and tool not in rule.tools:
+            continue
+        try:
+            fired = _rule_matches(rule, norm_command, segments, norm_paths)
+        except Exception as exc:  # a broken rule must not read as allow
+            kind = type(exc).__name__
+            if rule.action == "block":
+                _log(f"toolgate: warning: rule {rule.id} failed ({kind}); blocking (fail closed)")
+                return Decision("block", rule.id, "rule failed, blocked to be safe", rule.cite)
+            _log(f"toolgate: warning: rule {rule.id} failed ({kind}); skipping (fail open)")
+            continue
+        if not fired:
+            continue
+        if rule.action == "block":
+            return Decision("block", rule.id, rule.message, rule.cite)
+        if first_warn is None:
+            first_warn = Decision("warn", rule.id, rule.message, rule.cite)
+
+    if first_warn is not None:
+        return first_warn
+    return Decision("allow", None, "no rule matched", None)
+
+
+def _over_cap(rules: list[Rule]) -> Decision:
+    skipped = sum(1 for r in rules if r.action == "warn")
+    if skipped:
+        _log(f"toolgate: warning: input over cap; skipped {skipped} warn rule(s)")
+    return Decision("block", "input-cap", OVER_CAP_REASON, None)
