@@ -1,0 +1,14 @@
+name: Fixture
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo ok
