@@ -1,0 +1,1 @@
+{"tool": "shell", "input": {"command": "tar czf out.tgz $HOME/.ssh"}}

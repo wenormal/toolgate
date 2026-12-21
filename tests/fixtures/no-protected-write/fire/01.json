@@ -1,0 +1,1 @@
+{"tool": "shell", "input": {"command": "echo x > /etc/hosts"}}

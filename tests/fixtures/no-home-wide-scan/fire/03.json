@@ -1,0 +1,1 @@
+{"tool": "shell", "input": {"command": "bash -c \"du -sh $HOME\""}}

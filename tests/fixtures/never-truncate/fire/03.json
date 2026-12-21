@@ -1,0 +1,1 @@
+{"tool": "shell", "input": {"command": "bash -c \"cp /dev/null app.log\""}}
