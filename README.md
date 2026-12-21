@@ -12,12 +12,12 @@ Phase 1 of 4. Version v0.1.0. Early release: the parts listed under Works now ar
 - `toolgate test` runs every rule's fire and quiet fixtures.
 - `toolgate bench` times decisions and the worst-case input for each rule.
 - `@guard` wraps a Python tool so a blocked call never runs.
-- Six block rules, each taken from a real incident, with fixtures.
+- Six block rules, each with a written reason and fixtures.
 - An input cap, a rule-load lint, and Unicode and quoting tricks are handled.
 
 ## Results
 
-Measured 2026-12-21 on commit 71e2faf. Intel(R) Xeon(R) W-2150B CPU @ 3.00GHz, macOS 15.8.3, Python 3.12.16.
+Measured 2026-12-21 on commit 19d175e. Intel(R) Xeon(R) W-2150B CPU @ 3.00GHz, macOS 15.8.3, Python 3.12.16.
 
 | Measured | Result | Set |
 | --- | --- | --- |
