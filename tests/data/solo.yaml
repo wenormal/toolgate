@@ -1,0 +1,7 @@
+rules:
+  - id: never-delete
+    tools: [shell]
+    match:
+      command_pattern: '\brm\b'
+    action: block
+    message: Deleting files is blocked.

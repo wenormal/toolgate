@@ -1,0 +1,7 @@
+rules:
+  - id: never-truncate
+    tools: [shell]
+    match:
+      command_pattern: '\btruncate\b'
+    action: warn
+    message: Truncating a file loses data.

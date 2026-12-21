@@ -1,0 +1,1 @@
+{"tool": "shell", "input": {"command": "truncate -s 0 app.log"}}

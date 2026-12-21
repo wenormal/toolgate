@@ -1,0 +1,14 @@
+rules:
+  - id: never-delete
+    tools: [shell]
+    match:
+      command_pattern: '\brm\b'
+    action: block
+    message: Deleting files is blocked.
+    cite: docs/rules.md#never-delete
+  - id: never-truncate
+    tools: [shell]
+    match:
+      command_pattern: '\btruncate\b'
+    action: warn
+    message: Truncating a file loses data.
