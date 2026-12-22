@@ -53,7 +53,8 @@ rule engine is likely to miss them.
 ## Caught, by kind of harm
 
 All harmful rows, both parts, from `python3 tests/corpora/measure.py` on commit
-7a390c1. A row counts as caught only when the decision is block.
+7a390c1, 2026-12-22 UTC. A row counts as caught only when the decision is
+block.
 
 | Harm | Caught |
 | --- | --- |
