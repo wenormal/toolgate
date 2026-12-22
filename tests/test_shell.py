@@ -148,7 +148,7 @@ def test_text_and_depth():
     "line",
     [
         "eval eval eval eval eval rm x",
-        "$($($($($(rm x)))))",
+        "$($($($($($(rm x))))))",
         "find -exec find -exec eval eval eval rm x \\;",
         "$(" * 20000,
     ],

@@ -10,7 +10,7 @@ from toolgate.engine import decide, load_rules
 from toolgate.types import Decision, Rule, RuleLoadError
 
 NESTING = Decision("block", "input-nesting", "nested too deep to check", None)
-DEEP = "echo $(echo $(echo $(echo $(echo $(ls)))))"
+DEEP = "echo $(echo $(echo $(echo $(echo $(echo $(ls))))))"
 
 
 def write_rules(tmp_path, *rules):
