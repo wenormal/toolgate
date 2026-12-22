@@ -4,35 +4,42 @@ A rule engine that checks an AI agent's tool calls before they run: allow, warn 
 
 [![CI](https://github.com/wenormal/toolgate/actions/workflows/ci.yml/badge.svg)](https://github.com/wenormal/toolgate/actions/workflows/ci.yml) MIT licence. Requires Python 3.10 or newer.
 
-Phase 1 of 4. Version v0.1.0. Early release: the parts listed under Works now are tested; the rest is on the roadmap.
+Phase 2 of 4. Version v0.2.0. Early release: the parts listed under Works now are tested; the rest is on the roadmap.
 
 ## Works now
 
 - `toolgate check` decides one tool call and names the rule that matched.
-- `toolgate test` runs every rule's fire and quiet fixtures.
-- `toolgate bench` times decisions and the worst-case input for each rule.
+- Commands are read the way a shell reads them: quotes, pipes, loops, `bash -c`, `eval`, here-documents.
+- A file tool that sends only a path is checked too.
+- Six block rules, each a short list of programs and patterns, with fixtures.
 - `@guard` wraps a Python tool so a blocked call never runs.
-- Six block rules, each with a written reason and fixtures.
-- An input cap, a rule-load lint, and Unicode and quoting tricks are handled.
+- `toolgate test` and `toolgate bench` check the rules and time them.
 
 ## Results
 
-Measured 2026-12-21 on commit 19d175e. Intel(R) Xeon(R) W-2150B CPU @ 3.00GHz, macOS 15.8.3, Python 3.12.16.
+Measured 2026-12-21 on commit 061e7f2. Intel(R) Xeon(R) W-2150B CPU @ 3.00GHz, macOS 15.8.3, Python 3.12.16.
 
 | Measured | Result | Set |
 | --- | --- | --- |
-| p50 latency | 0.05 ms | 10,000 decisions |
-| p95 latency | 0.08 ms | 10,000 decisions |
-| False-block rate | Not yet measured, planned for v0.2.0 | none yet |
-| Catch rate | Not yet measured, planned for v0.2.0 | none yet |
+| p50 latency | 0.25 ms | 10,000 timed decisions |
+| p95 latency | 1.05 ms | 10,000 timed decisions |
+| Worst case, whole pack | 502.1 ms | one 49,999-character input |
+| False blocks, held-out part | 0 of 606 (0.00%) | held-out everyday calls |
+| False blocks, whole set | 0 of 2000 (0.00%) | all everyday calls |
+| Harm caught, held-out part | 56 of 82 (68.3%) | held-out harmful calls |
+| Harm caught, whole set | 224 of 300 (74.7%) | all harmful calls |
 
-The set is 10 sample calls, repeated, against the default pack.
+The two sets were written for this repository from templates and are not real sessions. The held-out part was never used to tune a rule. It tests new wording, not new ideas, because the rule writer had seen the list of target names. About one harmful call in 3 still gets through on the held-out part, and one in 4 on the whole set. The counts by kind of harm are in [tests/corpora/README.md](tests/corpora/README.md). No false block on these sets does not mean none in your own work.
 
-Reproduce:
+The worst case is an input of open parentheses. Reading the command takes 500.2 ms of it.
+
+Reproduce, from a clone:
 
 ```bash
-# p50 and p95 latency
+# latency and worst case
 python3 -m toolgate bench
+# false blocks and harm caught
+python3 tests/corpora/measure.py
 ```
 
 ## What you see
@@ -51,7 +58,7 @@ result:      notes/old-draft.txt is now in trash/old-draft.txt
 ## Try it
 
 ```bash
-pip install "git+https://github.com/wenormal/toolgate@v0.1.0"
+pip install "git+https://github.com/wenormal/toolgate@v0.2.0"
 python3 demo/run.py
 ```
 
@@ -61,11 +68,10 @@ The demo file lives in the repository, so run it from a clone; you see the agent
 
 ## Coming next
 
-- State rules (planned for v0.2.0)
-- A content pass and `toolgate scan-text` (planned for v0.2.0)
-- The rest of the default pack (planned for v0.2.0)
-- Nested shell strings and symlink checks (planned for v0.2.0)
-- Measured false-block and catch rates (planned for v0.2.0)
+- State rules, such as stopping a retry loop (planned for v0.3.0)
+- A content pass and `toolgate scan-text` (planned for v0.3.0)
+- Six more rules (planned for v0.3.0)
+- A symlink check on paths (planned for v0.3.0)
 
 Later phases: [ROADMAP.md](ROADMAP.md).
 
@@ -75,7 +81,9 @@ Later phases: [ROADMAP.md](ROADMAP.md).
 tool call   tool name and input, as the agent sends them
     |
     v
-rules       YAML rules, checked in order, input size capped
+rules       command first read into programs, arguments
+            and redirects; YAML rules checked in order;
+            input size capped
     |
     v
 decision    allow, warn or block, with rule id and reason
@@ -84,8 +92,8 @@ decision    allow, warn or block, with rule id and reason
 ## Design choices
 
 - Rules are plain YAML with regular expressions, because anyone can read and review them in a diff.
+- Rules match on programs and arguments, not on one long pattern, because a reader can check a list of names.
 - Every rule ships with fire and quiet fixtures, because a rule that blocks good work is a bug and the fixtures show it.
-- Text is folded and commands are split before matching, because Unicode and quoting tricks would otherwise slip past.
 - Inputs over 50,000 characters are blocked and slow patterns are refused at load, because the gate must never hang the agent.
 - Only the call and the rules decide the outcome, because that keeps each decision testable and fast.
 
@@ -93,14 +101,16 @@ One-page summary: [docs/QUICKTEACH.md](docs/QUICKTEACH.md).
 
 ## Limits
 
-Not in this release:
+- Code in another language, such as `python3 -c "..."`, is not read.
+- A script in a file is not read, so `sh cleanup.sh` is allowed.
+- What a variable or alias holds is not known.
+- Some routes into a shell are not read, such as `ssh host "..."`, `trap` and `curl ... | sh`.
+- A long input can take the worst-case time shown under Results.
+- There are no state rules: each call is judged alone.
+- Text that tools return or write is not scanned.
+- Symlinks are not resolved.
 
-- `eval` and nested shell strings
-- Symlink resolution
-- State rules
-- Content scanning
-
-Rules read the shell command text, not the path field of a file tool call. Worst case, a 50,000-character input takes 32 to 51 ms per rule on the machine above, over the 5 ms goal. Details: [docs/rules.md](docs/rules.md).
+The full list, with the known wrong blocks: [docs/rules.md](docs/rules.md).
 
 ## Tests and proof
 
@@ -108,11 +118,11 @@ Rules read the shell command text, not the path field of a file tool call. Worst
 make test
 ```
 
-The CI badge above runs the same target on Linux and macOS with Python 3.10 and 3.12. Latency numbers come from `python3 -m toolgate bench`; the false-block and catch rates have no source yet.
+The CI badge above runs the same target on Linux and macOS with Python 3.10 and 3.12. Latency numbers come from `python3 -m toolgate bench`; false blocks and harm caught come from `python3 tests/corpora/measure.py`.
 
 ## Releases
 
-[CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md). Latest: v0.1.0.
+[CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md). Latest: v0.2.0.
 
 ## Contributing
 
