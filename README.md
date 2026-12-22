@@ -149,7 +149,7 @@ A gate like this is a net and not a wall: it stops mistakes and common ways, not
 make test
 ```
 
-The CI badge above runs the same target on Linux and macOS with Python 3.10 and 3.12. Latency numbers come from `python3 -m toolgate bench`; false blocks and harm caught come from `python3 tests/corpora/measure.py`.
+The CI badge above runs the same target on Linux with Python 3.10 and 3.12. On a Mac the tests run before each release, with Python 3.12 only. Latency numbers come from `python3 -m toolgate bench`; false blocks and harm caught come from `python3 tests/corpora/measure.py`.
 
 ## Releases
 

@@ -7,7 +7,7 @@ All notable changes are listed here. The format follows
 
 ### Changed
 
-- The tests on macOS run on Intel machines.
+- The tests on GitHub run on Linux. On a Mac they run before each release.
 - The tests use the current versions of GitHub's checkout and Python steps.
 
 ## [0.2.0] - 2026-12-22
