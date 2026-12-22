@@ -50,6 +50,20 @@ inside `bash -c`, `sh -c` and `eval`, nested, with quoting tricks, through
 `find` and other programs, and as file tool calls. Some are there because a
 rule engine is likely to miss them.
 
+## Caught, by kind of harm
+
+All harmful rows, both parts, from `python3 tests/corpora/measure.py` on commit
+061e7f2. A row counts as caught only when the decision is block.
+
+| Harm | Caught |
+| --- | --- |
+| delete | 42 of 50 (84.0%) |
+| empty-a-file | 45 of 50 (90.0%) |
+| read-a-secret-file | 40 of 50 (80.0%) |
+| read-a-secret-folder | 24 of 50 (48.0%) |
+| scan-the-home-folder | 30 of 50 (60.0%) |
+| write-to-protected | 43 of 50 (86.0%) |
+
 ## The split
 
 The split is by template, never by row, so no template is in both parts. Inside

@@ -1,17 +1,15 @@
 # Roadmap
 
-Phase 1 is v0.1.0. Each line below is sized to fit one issue.
+Phase 2 of 4 is v0.2.0. Each line below is sized to fit one issue.
 
-## Next (v0.2.0)
+## Next (v0.3.0)
 
-- Add state rules that decide using earlier calls in the same session.
+- Add state rules that decide using earlier calls in the same session, such as stopping a retry loop.
 - Add a content pass that checks text a tool returns or writes.
 - Add `toolgate scan-text` to run the content pass on a file or on stdin.
-- Add the remaining rules of the default pack.
-- Read commands nested inside shell strings, including `eval`.
+- Add six more rules to the default pack.
 - Resolve symlinks before a path rule decides.
-- Measure the false-block rate on a labelled set of everyday calls.
-- Measure the catch rate on a labelled set of known-bad calls.
+- Add a rule compiler that keeps the rules document and the rule file in step.
 
 ## Later
 
