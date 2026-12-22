@@ -318,3 +318,41 @@ def test_a_long_line_is_quick():
         parse_commands(line)
         best = min(best, time.perf_counter() - start)
     assert best < 0.1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "function f { rm x; }; f",
+        "function f() { rm x; }; f",
+        "echo $[1<<2]\nrm x",
+        "echo ${x:1<<2}\nrm x",
+        'echo "${x:-"<<a"}"\nrm x',
+        "a[1<<2]=3\nrm x",
+        "echo $(case a in a) rm -rf y;; esac)",
+        "echo ${x:- #}; rm x",
+        "echo $${ ; rm x; echo }",
+        "echo ${x:-$(rm y)}",
+        "echo ${x:-`rm y`}",
+        'echo "$(case a in (a) ls;; b) rm y;; esac)"',
+        "echo $(case a in esac); rm x",
+    ],
+)
+def test_forms_that_hid_a_command(line):
+    assert "rm" in [command.program for command in parse_commands(line)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "".join(f"<<m{n}\nm{n}\n" for n in range(7_000))[:49_998],
+        "${" * 24_000,
+        '"' + "${" * 24_000,
+        "a[()" * 6_000 + "]" * 6_000,
+    ],
+    ids=["here-documents", "open braces", "quoted braces", "subscripts"],
+)
+def test_long_input_is_read_in_time(text):
+    start = time.perf_counter()
+    parse_commands(text)
+    assert time.perf_counter() - start < 1.0

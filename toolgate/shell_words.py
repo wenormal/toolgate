@@ -9,7 +9,7 @@ import re
 
 KEYWORDS = frozenset("if then else elif fi do done while until esac ! { }".split())
 SHELLS = frozenset(("sh", "bash", "zsh", "dash", "ksh"))
-_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=")
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=")
 _ESCAPE = re.compile(r"\\(?:x([0-9a-fA-F]{1,2})|([0-7]{1,3})|u([0-9a-fA-F]{1,4})"
                      r"|U([0-9a-fA-F]{1,8})|([\s\S]))")
 _LETTERS = dict(zip("abeEfnrtv\\'\"?", "\a\b\x1b\x1b\f\n\r\t\v\\'\"?"))
@@ -73,8 +73,11 @@ def program_index(words, strings: list[str]) -> int:
     as_user = "-u" in words  # looked up once: a line can repeat "runuser"
     while index < count:
         word = words[index]
-        if word in KEYWORDS or ("=" in word and _ASSIGNMENT.match(word)):
+        if word in KEYWORDS or ("=" in word and ASSIGNMENT.match(word)):
             index += 1
+            continue
+        if word == "function" and index + 1 < count:  # the next word is the new name
+            index += 2
             continue
         name = base_name(word)
         if name not in _WRAPPERS:

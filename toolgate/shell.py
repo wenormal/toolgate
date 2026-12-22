@@ -24,8 +24,8 @@ from bisect import bisect_right
 from functools import lru_cache
 from typing import NamedTuple
 
-from .shell_words import (KEYWORDS, SHELLS, base_name, command_option, find_runs, printed,
-                          program_index, shell_input, skip_options, unescape)
+from .shell_words import (ASSIGNMENT, KEYWORDS, SHELLS, base_name, command_option, find_runs,
+                          printed, program_index, shell_input, skip_options, unescape)
 
 
 class Command(NamedTuple):  # a tuple, which is much quicker to build than a dataclass
@@ -61,6 +61,9 @@ _EXPANSION = re.compile(r"\\[\s\S]|\$\(|`")  # in the body of a here-document
 _ANSI_BODY = re.compile(r"[^'\\]*(?:\\[\s\S][^'\\]*)*\\?")  # inside $'...'
 _QUOTED_MARKER = re.compile(r"""[ \t]*[^ \t\n;&|<>()'"\\]*['"\\]""")
 _TEST_END = re.compile(r"\]\](?<=\s\]\])(?=[\s;&|)<>`]|\Z)")
+# ${ }, $[ ] and a subscript are part of a word; $$ is skipped so "$${" opens nothing
+_OPENING, _SUBSCRIPT = re.compile(r"\$\$|\$[\[{]"), re.compile(r"[A-Za-z_]\w*\[")
+_IN_BRACKETS = re.compile(r"""\\[\s\S]|\$\$|\$\(|\$\{|\$'|['"`\[\]}\n;]""")
 _REDIRECTS = frozenset("> >> >| >& &> &>> < << <<- <<< <> <&".split())
 _QUOTED_ESCAPES = frozenset('"\\$`\n')  # what a backslash escapes in double quotes
 _CLOSERS = {"}": ("{",), "fi": ("if",), "esac": ("case",),
@@ -91,6 +94,8 @@ class _Reader:
         self.bodies: list = []  # here-documents that start after this line
         self.groups: list = []  # open groups, as (what opened it, loud at that point)
         self.loud = 0  # commands of this level that may print something
+        self.cases = 0  # open case commands
+        self.unclosed: set = set()  # ${, $[ and [ that are known to have no end
         self.held = tuple([] for _ in range(6))  # per command: cleared, not replaced, for speed
         self.words, self.writes, self.overwrites, self.reads, self.markers, self.strings = self.held
         self._reset()
@@ -104,10 +109,13 @@ class _Reader:
                 held.clear()
         self.parts, self.redirect, self.start = None, "", -1  # word, pending operator, start
         self.group = ""  # the program name of a redirect that has no command here
+        self.checked = 0  # leading words known to be assignments or keywords
 
     def _close(self, openers: tuple[str, ...]) -> None:
         if self.groups and self.groups[-1][0] in openers:
-            self.group = "{}" if self.loud > self.groups.pop()[1] else ""
+            opener, loud = self.groups.pop()
+            self.cases -= opener == "case"
+            self.group = "{}" if self.loud > loud else ""
 
     def _case_pattern(self, at: int) -> bool:
         """True if the "(" at this index only starts a case pattern."""
@@ -117,15 +125,98 @@ class _Reader:
             at -= 1
         return self.text.endswith(("in", ";;", ";&"), 0, at)
 
+    def _leading(self):
+        """The keywords in front of a command, each with its place among the words."""
+        index, words = 0, self.words
+        while index < len(words):
+            if words[index] == "function":  # and the name it defines
+                index += 2
+                continue
+            if words[index] not in _LEADING:
+                return
+            yield index, words[index]
+            index += 1
+
     def _keywords(self) -> None:
         """Note the groups that the leading words of a command open and close."""
-        for word in self.words:
+        for index, word in self._leading():
             if word in _OPENERS:
+                if word == "case" and self.words[index + 3 : index + 4] == ["esac"]:
+                    continue  # an empty case, closed where it starts
+                self.cases += word == "case"
                 self.groups.append((word, self.loud))
             elif word in _CLOSERS:
                 self._close(_CLOSERS[word])
-            elif word not in _LEADING:
+
+    def _open_case(self) -> bool:
+        """True if a case has not reached its esac, so a ")" only ends a pattern."""
+        self._end_word()
+        cases = self.cases
+        for index, word in self._leading():
+            if word == "case":
+                cases += self.words[index + 3 : index + 4] != ["esac"]
+            else:
+                cases -= word == "esac"
+        return cases > 0
+
+    def _assigns(self) -> bool:
+        """True where the next word can be an assignment."""
+        words = self.words
+        while self.checked < len(words) and (
+                words[self.checked] in KEYWORDS or ASSIGNMENT.match(words[self.checked])):
+            self.checked += 1
+        return self.checked == len(words) and not self.redirect
+
+    def _past_brackets(self, plain: str, at: int, quoted: bool) -> int:
+        """Where a ${ }, $[ ] or subscript that starts in this plain text ends, if that is
+        further on. 0 if there is none."""
+        text, end = self.text, at + len(plain)
+        if ("[" in plain and not quoted and self.parts is None and (name := _SUBSCRIPT.match(plain))
+                and self._assigns()):
+            stop = self._bracket(at + name.end(), "]", False, "\n;")
+            if stop > end and text.startswith(("=", "+="), stop):
+                return stop
+        done = at
+        for found in _OPENING.finditer(text, at, end):
+            pos = found.end()
+            # "${ " and "${|" run commands in some shells, so they stay as they are
+            if found[0] == "$$" or found.start() < done or text[pos : pos + 1] in " \t\r\n|":
+                continue
+            done = self._bracket(pos, "}" if found[0] == "${" else "]", quoted)
+            if done > end:
+                return done
+        return 0
+
+    def _bracket(self, pos: int, closer: str, quoted: bool, breaks: str = "") -> int:
+        """text[pos - 1] opens a ${ }, $[ ] or subscript. Returns the index past its closer,
+        or 0 if it has none. Substitutions inside are read on the way."""
+        if pos - 1 in self.unclosed:
+            return 0
+        text, held = self.text, [(pos - 1, quoted)]  # openers, and whether each is in quotes
+        while found := _IN_BRACKETS.search(text, pos):
+            token, pos = found[0], found.end()
+            if token == '"':
+                quoted = not quoted
+            elif token in ("'", "$'") and not quoted:
+                close = text.find("'", pos) if token == "'" else _ANSI_BODY.match(text, pos).end()
+                if not 0 <= close < len(text):
+                    break
+                pos = close + 1
+            elif token in ("`", "$("):
+                stop = _math_end(text, pos - 1) if token == "$(" else 0
+                pos = stop + 1 if stop else self._substitution(text, pos, token == "`", quoted)
+            elif token == ("${" if closer == "}" else "["):
+                held.append((pos - 1, quoted))
+            elif token == closer and quoted == held[-1][1]:
+                opener = held.pop()[0]
+                if breaks and not text.startswith(("=", "+="), pos):
+                    self.unclosed.add(opener)  # no assignment, so never worth a second look
+                if not held:
+                    return pos
+            elif token in breaks and not quoted:
                 break
+        self.unclosed.update(opener for opener, _ in held)
+        return 0
 
     def read(self, pos: int) -> int:
         """Read from pos to the closer or the end. Returns where reading stopped."""
@@ -136,6 +227,10 @@ class _Reader:
             blanks, plain, op = match.groups()
             at, end = match.end(1), match.end()
             if quoted:
+                if plain and "$" in plain and (stop := self._past_brackets(plain, at, True)):
+                    self.parts += (blanks, text[at:stop])
+                    tokens = _SHELL_WORD.finditer(text, stop)
+                    continue
                 self.parts.append(blanks)
                 if op == self.closer or op not in ("$(", "`"):  # plain text, or the end
                     quoted = op != '"'
@@ -151,10 +246,15 @@ class _Reader:
                     ends = _marks(text)[1]
                     after = bisect_right(ends, at)
                     self.compare = ends[after] if after < len(ends) else self.compare
-                self._add(plain, at)
+                if ("$" in plain or "[" in plain) and (stop := self._past_brackets(plain, at, False)):
+                    self._add(text[at:stop], at)
+                    tokens = _SHELL_WORD.finditer(text, stop)
+                else:
+                    self._add(plain, at)
             elif op is None:
                 break
-            elif op == self.closer and not parens and at >= self.compare:
+            elif (op == self.closer and not parens and at >= self.compare
+                    and not self._open_case()):
                 self._end_command(at)
                 return end
             elif op == "'":
@@ -250,8 +350,7 @@ class _Reader:
         if not op:
             self.words.append(word)
         elif op in ("<<", "<<-"):
-            tabs = r"\t*" if op == "<<-" else ""  # <<- allows tabs
-            self.markers.append((word, tabs, self.quoted_marker))
+            self.markers.append((word, op == "<<-", self.quoted_marker))  # <<- allows tabs
         elif op == "<<<":
             self.strings.append(word)
         elif not (word.startswith(("<(", ">(")) or op == "<&"  # not files
@@ -264,9 +363,11 @@ class _Reader:
                     self.overwrites.append(word)
 
     def _end_command(self, stop: int, piped: bool = False) -> None:
+        if self.start < 0 and self.parts is None and not self.group:
+            return  # nothing to end, as between two "("
         self._end_word()
         if self.start >= 0:
-            if self.words and self.words[0] in _LEADING:
+            if self.words and (self.words[0] in _LEADING or self.words[0] == "function"):
                 self._keywords()
             shell = self._emit(self.words, self.text[self.start : stop].rstrip(), piped)
             if self.markers:
@@ -278,14 +379,13 @@ class _Reader:
     def _skip_bodies(self, pos: int) -> int:
         """Step over here-document bodies. A body that reaches a shell is parsed as commands."""
         for marker, tabs, quoted, shell, sink in self.bodies:
-            closing = re.compile(rf"^{tabs}{re.escape(marker)}\r*$", re.M)
-            last = closing.search(self.text, pos)
-            body = self.text[pos : last.start() if last else None]
+            stop, after = _closing_line(self.text, pos, marker, tabs)
+            body = self.text[pos:stop]
             if not quoted:
                 self._expand(body)
             if shell or sink:  # an unquoted body loses one level of backslashes on the way
                 self._child(body if quoted else _TICK_ESCAPE.sub(r"\1", body)).read(0)
-            pos = last.end() + 1 if last else len(self.text)
+            pos = after
         self.bodies = []
         return pos
 
@@ -327,6 +427,21 @@ class _Reader:
         for string in strings:
             self._child(string).read(0)
         return shell
+
+
+def _closing_line(text: str, pos: int, marker: str, tabs: bool) -> tuple[int, int]:
+    """Where the line that ends a here-document starts, and where the next one does."""
+    size = len(text)
+    while pos < size:
+        end = text.find("\n", pos)
+        end = size if end < 0 else end
+        line = text[pos:end]
+        if tabs and not line.startswith(marker):
+            line = line.lstrip("\t")
+        if line.startswith(marker) and not line[len(marker) :].strip("\r"):
+            return pos, end + 1
+        pos = end + 1
+    return size, size
 
 
 @lru_cache(maxsize=8)
