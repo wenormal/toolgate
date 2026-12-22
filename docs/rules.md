@@ -2,7 +2,7 @@
 
 The default pack ships in `toolgate/rules/default.yaml`. It holds six block rules. Every rule has fixtures under `tests/fixtures/<rule id>/`: calls that must fire (`fire/`) and everyday calls that must stay quiet (`quiet/`). Run them with `python3 -m toolgate test`. Run `python3 tests/corpora/measure.py` for the wrong-block and catch rates on the two command sets.
 
-A rule reads a call in two ways. A shell command is parsed into the commands it runs, seeing through quotes, paths, wrappers such as `sudo`, `env` and `xargs`, loops, substitutions, `find -exec` and `bash -c "..."`. A file tool call is read by its tool name and its `path` or `file_path` field. Words inside an echo string or a commit message are only words. A command nested more than four levels deep is blocked because it cannot be checked.
+A rule reads a call in two ways. A shell command is parsed into the commands it runs, seeing through quotes and `$'...'` escapes, paths, wrappers such as `sudo`, `env`, `flock` and `xargs`, loops, substitutions, `find -exec`, `bash -c "..."`, `su -c "..."`, and text that `echo`, `printf` or a here-document pipes into a shell. Inside `[[ ... ]]` and `(( ... ))`, `<` and `>` compare and write nothing. A file tool call is read by its tool name and its `path` or `file_path` field. Words inside an echo string or a commit message are only words. A command nested more than four levels deep is blocked because it cannot be checked. A shell string, a substitution and a `find -exec` are each one level. A substitution that holds only plain commands is still read when it is one past the limit.
 
 This is one short rule, as it reads in the pack without its git and rsync sets:
 
@@ -43,6 +43,9 @@ All command keys in a set must hold on the same command. Patterns are Python reg
 Kinds of command the pack does not catch:
 
 - Code handed to an interpreter, such as `python3 -c "..."`, `perl -e` or `node -e`. The code is not read.
+- Shell text that reaches a shell another way: `trap "..." EXIT`, `ssh host "..."`, `su` fed by a pipe, `sh <(echo ...)`, `> >(sh)`, `. /dev/stdin`, `xargs sh -c`, a shell other than `sh`, `bash`, `zsh`, `dash` and `ksh`, or a script file that is written and then run.
+- Text piped into a shell from a group (`( echo ... ) | sh`, `{ echo ...; } | sh`), from a program other than `echo`, `printf` or a here-document or here-string (`base64 -d | sh`, `curl ... | sh`), or changed on the way (`sed`, `tr`). A here-document is also missed when the shell is named on a line after its closing marker.
+- Wrappers that are not in the parser's list, such as `chrt`, `taskset` or `unshare`.
 - Anything known only when the command runs: variables (`d=$HOME/.ssh; ls "$d"`), globs (`cat .en?`), names piped into `xargs`, symlinks, and a `cd` followed by a relative path (`cd && find .`).
 - Listing names without reading: `ls $HOME/.ssh`, or a list tool on the home folder.
 - Programs and file names that are not in a rule, such as `sort -o` writing a system file, or a secret kept under an unusual name.
