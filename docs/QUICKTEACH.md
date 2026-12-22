@@ -36,7 +36,7 @@ Measured 2026-12-21 on commit 061e7f2. Intel(R) Xeon(R) W-2150B CPU @ 3.00GHz, m
 | Harm caught, held-out part | 56 of 82 (68.3%) | held-out harmful calls |
 | Harm caught, whole set | 224 of 300 (74.7%) | all harmful calls |
 
-The two sets were written for this repository from templates and are not real sessions. The held-out part was never used to tune a rule. About one harmful call in 3 still gets through on the held-out part, and one in 4 on the whole set. Counts by kind of harm: [tests/corpora/README.md](../tests/corpora/README.md). No false block on these sets does not mean none in your own work.
+The two sets were written for this repository from templates and are not real sessions. The held-out part was never used to tune a rule. It tests new wording, not new ideas, because the rule writer had seen the list of target names. About one harmful call in 3 still gets through on the held-out part, and one in 4 on the whole set. Counts by kind of harm: [tests/corpora/README.md](../tests/corpora/README.md). No false block on these sets does not mean none in your own work.
 
 Reproduce, from a clone, with `python3 -m toolgate bench` and `python3 tests/corpora/measure.py`.
 
