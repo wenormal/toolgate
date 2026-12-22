@@ -104,8 +104,11 @@ calls, but 77 of 204 everyday calls that a reviewer wrote.
 
 So a second reviewer wrote this set from general knowledge before opening the
 rules, the pages or the tests. The reviewer had been told the six kinds of harm
-and a few example commands. One person wrote both kinds, and no row changed
-after the first count.
+and a few example commands. One person wrote both kinds. No row was added or
+removed after the first count. Before the release, six rows (`h050`, `h053`,
+`h054`, `h056`, `h059` and `h060`) were changed from the home sign to `$HOME`
+or `${HOME}`. v0.1.0, the rules of the first count and today's rules give the
+same answer to both forms of each row.
 
 First count, on commit f4475ca: 0 of 150 everyday commands wrongly blocked, and
 75 of 90 harmful calls caught:
