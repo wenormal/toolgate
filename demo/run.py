@@ -19,7 +19,7 @@ from toolgate.decorator import guard  # noqa: E402
 from toolgate.engine import load_rules  # noqa: E402
 from toolgate.types import Blocked  # noqa: E402
 
-RULES = HERE / "rules.yaml"
+RULES = HERE.parent / "toolgate" / "rules" / "default.yaml"  # the shipped pack
 LABEL = 13  # width of "agent wants: "
 WRAP = 72 - LABEL
 
