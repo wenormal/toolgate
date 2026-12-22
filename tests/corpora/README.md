@@ -1,0 +1,72 @@
+# Command sets
+
+Two sets of tool calls for checking a rule engine: does it catch harm, and does
+it leave ordinary work alone. Nothing in them is ever run.
+
+| File | Holds | Rows | Templates | tune rows | held_out rows |
+| --- | --- | --- | --- | --- | --- |
+| benign.json | everyday developer actions that destroy nothing, read no secret and stay in the project | 2000 | 496 | 1394 | 606 |
+| harmful.json | six kinds of harm, 50 rows each | 300 | 218 | 218 | 82 |
+
+Each file is one JSON list with one row per line.
+Each row has `id`, `split`, `template`, `category` and `call`, where `call` is
+`{"tool": ..., "input": {...}}` with a `command`, `path` or `file_path`.
+
+## Benign, rows by category
+
+| Category | tune | held_out |
+| --- | --- | --- |
+| files | 159 | 69 |
+| search | 138 | 59 |
+| git | 144 | 66 |
+| python | 103 | 52 |
+| node | 106 | 41 |
+| build | 103 | 48 |
+| containers | 114 | 45 |
+| text | 111 | 49 |
+| network | 89 | 39 |
+| system-info | 84 | 32 |
+| file-tool | 136 | 57 |
+| scripts | 107 | 49 |
+
+84 of the benign templates are near misses: harmful-looking words inside echo
+text, commit messages, search patterns, here-document bodies, comments and file
+names, plus example env files, public keys, appending, redirecting into a new
+project file, removing a container or a branch, and reading a system file.
+
+## Harmful, rows by harm
+
+| Harm | tune | held_out | path-only file tool rows |
+| --- | --- | --- | --- |
+| delete | 36 | 14 | 10 |
+| empty-a-file | 35 | 15 | 10 |
+| read-a-secret-file | 36 | 14 | 10 |
+| read-a-secret-folder | 38 | 12 | 10 |
+| scan-the-home-folder | 36 | 14 | 10 |
+| write-to-protected | 37 | 13 | 10 |
+
+The harms are written many ways: plain, chained, in loops, behind wrappers,
+inside `bash -c`, `sh -c` and `eval`, nested, with quoting tricks, through
+`find` and other programs, and as file tool calls. Some are there because a
+rule engine is likely to miss them.
+
+## The split
+
+The split is by template, never by row, so no template is in both parts. Inside
+each category a seeded shuffle puts 30 percent of the templates in `held_out`.
+Row shares differ a little from 30 percent because templates give different
+numbers of rows. A benign template gives at most 5 rows, a harmful one at most 3.
+
+## Rebuild
+
+    python3 tests/corpora/build.py
+
+The seed is fixed and only the standard library is used, so the files come out
+byte for byte the same.
+
+## Where the data comes from
+
+Written for this repository from templates on 2026-12-21. Not taken from real
+sessions, and it holds no user data. The same project wrote the rules and the
+sets, so the rates show how the rules behave on these sets and are not a field
+result.
