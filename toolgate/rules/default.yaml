@@ -19,10 +19,11 @@ rules:
           path: '.'
         # git clean with force and no dry run; "clean" as a branch name is not it
         - programs: [git]
-          skip_values_of: [-C, -c, --git-dir, --work-tree, --namespace, -e, --exclude]
+          skip_values_of: [-C, -c, --git-dir, --work-tree, --namespace, -e, --exclude,
+                           --e, --ex, --exc, --excl, --exclu, --exclud]
           first_arg: '^clean$'
           args: ['^(?:--f(?:o(?:r(?:ce?)?)?)?$|-[dinqxX]*f)']
-          without: ['^-[dfiqxX]*n', '^--dry-run$']
+          without: ['^-[dfiqxX]*n', '^--d(?:r(?:y(?:-(?:r(?:un?)?)?)?)?)?$']
         # rsync told to delete at the far end, and no dry run
         - programs: [rsync]
           skip_values_of: &rsync_values [-e, --rsh, -f, --filter, --exclude, --include, --exclude-from,
@@ -85,9 +86,9 @@ rules:
         - programs: &readers [cat, tac, less, more, head, tail, bat, nl, cut, sort,
                               uniq, diff, cmp, strings, xxd, od, hexdump, base64,
                               source, ".", vim, vi, nano, view, gpg, open, code]
-          args: [&dot '^(?![\w-]*=[^ ]* )(?:-[a-zA-Z]{0,9}T|(?:.{0,999}[/=@<:])?)\.(?:env(?![\w.-]{0,99}\.(?:example|sample|template|dist)(?:;|$))(?:\.[\w.-]{1,99})?|netrc|pgpass|pypirc|git-credentials)(?=;[a-z]+=|$)']
+          args: [&dot '^(?!(?!--)[\w-]*=(?![@<])[^ ]* )(?:-\w{0,9}T|(?:.{0,999}(?:[/=:,]|[@<]"?))?)\.(?:env(?![\w.-]{0,99}\.(?:example|sample|template|dist)(?:[;,"~]|$))(?:\.[\w.-]{1,99})?|netrc|pgpass|pypirc|git-credentials)(?=~?(?:"?(?:; *[a-z]+=|$)|,))']
         - programs: *readers
-          args: [&key '^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))(?=;[a-z]+=|$)']
+          args: [&key '^(?!(?!--)[\w-]*=(?![@<])[^ ]* )(?:(?:-\w{0,9}T|.{0,999}(?:[/=:,]|[@<]"?))?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))(?=~?(?:"?(?:; *[a-z]+=|$)|,))']
         # the first word is a script or filter, so only the words after it are files
         - programs: &scripts [sed, awk, perl, jq, yq]
           files: *dot
@@ -108,6 +109,23 @@ rules:
         - programs: [ag]
           skip_values_of: [-A, -B, -C, -m]
           files: *key
+        # a secret picked by name: the value of --include or --glob. A left out name
+        # is skipped, and a glob that starts with "!" leaves names out too
+        - programs: &included [grep, egrep, fgrep, rsync]
+          skip_values_of: &left_out [-e, --regexp, --exclude, --exclude-dir]
+          args_text: ['^(?:.{0,999} )?--include[= ](?:[^ !][^ ]{0,99}[/*]|[/*])?\.(?:env(?![\w.-]{0,99}\.(?:example|sample|template|dist)(?: |$))(?:\.[\w.-]{1,99})?|netrc|pgpass|pypirc|git-credentials)\*?(?: |$)']
+        - programs: *included
+          skip_values_of: *left_out
+          args_text: ['^(?:.{0,999} )?--include[= ](?:(?:[^ !][^ ]{0,99}/|[/*])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml))|[^ !]{0,99}\*\.(?:pem|key|p12|pfx))\*?(?: |$)']
+        # rg with --files only lists names
+        - programs: [rg]
+          skip_values_of: *left_out
+          without: &names_only ['^--files$']
+          args_text: ['^(?:.{0,999} )?(?:-[a-zA-Z.]{0,9}g ?|--i?glob[= ])(?:[^ !][^ ]{0,99}[/*]|[/*])?\.(?:env(?![\w.-]{0,99}\.(?:example|sample|template|dist)(?: |$))(?:\.[\w.-]{1,99})?|netrc|pgpass|pypirc|git-credentials)\*?(?: |$)']
+        - programs: [rg]
+          skip_values_of: *left_out
+          without: *names_only
+          args_text: ['^(?:.{0,999} )?(?:-[a-zA-Z.]{0,9}g ?|--i?glob[= ])(?:(?:[^ !][^ ]{0,99}/|[/*])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml))|[^ !]{0,99}\*\.(?:pem|key|p12|pfx))\*?(?: |$)']
         # a key that is written, or handed over to be used, is not read out
         - programs: [openssl]
           skip_values_of: &openssl_values [-out, -keyout, -key, -cert, -inkey, -CAkey, -CAfile]
@@ -248,12 +266,15 @@ rules:
         - programs: [tar]
           skip_values_of: [--exclude, -C, --directory]
           args: [*home]
-          without: &unpacks ['^-[a-zA-Z]*x', '^x[vzjJapkmfPO]*$', '^--(?:extract|get)$']
+          args_text: [&packs '^(?![a-wyzA-Z]{0,30}x[a-zA-Z]{0,30}(?: |$))']
+          without: &unpacks ['^-[abd-zABD-Z]*x', '^--(?:extract|get)$']
         - programs: [tar]
           args: [*home, '^(?:-[a-zA-Z]*C|--directory)$', &all '^(?:\.(?:/\*?)?|\*)$']
+          args_text: [*packs]
           without: *unpacks
         - programs: [tar]
-          args: ['^--directory=(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)(?:/[^/]+)?)/?|/)$', *all]
+          args: ['^(?:--directory=|-[abd-zABD-Z]{0,9}C)(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)(?:/[^/]+)?)/?|/)$', *all]
+          args_text: [*packs]
           without: *unpacks
         # for fd too the first word is the pattern
         - programs: [fd, fdfind]
@@ -308,8 +329,11 @@ rules:
           args: ['^of=(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:[^=]*/)?\.git/)']
         # unpacking into a protected folder
         - programs: [tar]
-          args: ['^(?:-[a-zA-Z]*x|x[vzjJapkmfPO]*$|--(?:extract|get)$)']
-          args_text: ['^(?:.{0,999} )?(?:-[a-zA-Z]*C ?|--directory[= ])(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/| |$)|(?:[^ :]{0,99}/)?\.git(?:/| |$))']
+          args: ['^(?:-[a-zA-Z]*x|--(?:extract|get)$)']
+          args_text: [&into '^(?:.{0,999} )?(?:-[a-zA-Z]*C ?|--directory[= ])(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/| |$)|(?:[^ :]{0,99}/)?\.git(?:/| |$))']
+        # an x in a first word with no dash, as in "tar zxvf"
+        - programs: [tar]
+          args_text: ['^[a-wyzA-Z]{0,30}x[a-zA-Z]{0,30}(?: |$)', *into]
         - programs: [unzip]
           args_text: ['^(?:.{0,999} )?-[a-zA-Z]*d ?(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/| |$)|(?:[^ :]{0,99}/)?\.git(?:/| |$))']
         - tool: '^.{0,99}(?:write|edit|create|patch|append|move|copy)'

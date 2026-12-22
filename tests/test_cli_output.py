@@ -218,6 +218,8 @@ def test_bench_layout(capsys):
     assert lines[4] == "slowest input tried, whole pack, one input of 49,999 characters"
     assert re.fullmatch(r"  reading the command  \d+\.\d ms", lines[5])
     assert re.fullmatch(r"  checking the rules   \d+\.\d ms", lines[6])
+    parts = [float(lines[i].split()[3]) for i in (5, 6)]
+    assert f"{sum(parts):.1f}" == lines[7].split()[1]
     names = "|".join(name for name, _ in cli._worst_case_inputs(49_999))
     assert re.fullmatch(rf"  total {{16}}\d+\.\d ms \(input: (?:{names})\)", lines[7])
     assert re.fullmatch(r"slowest pattern: never-(?:delete|truncate) \d+\.\d ms \(limit 5 ms\)", lines[8])

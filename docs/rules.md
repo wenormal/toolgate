@@ -55,6 +55,10 @@ All command keys in a set must hold on the same command. Patterns are Python reg
 
 Kinds of call the pack does not catch, each with one example:
 
+- A write through an option that no rule reads: `curl -c /etc/x`.
+- The same with the headers of a reply: `curl -D /etc/x`.
+- The same with a log file: `rsync --log-file /etc/hosts a/ b/`.
+- A search told to go down folders in another way: `grep -d recurse x $HOME`.
 - A program other than a shell that does the harm: `python3 -c "import shutil; shutil.rmtree('build')"`, or `node -e "require('fs').rmSync('build',{recursive:true})"`. The code is not read.
 - A command run on another machine: `ssh user@example.com "rm -rf build"`.
 - A variable: `f=.env; cat "$f"`.
@@ -88,6 +92,7 @@ Kinds of call the pack does not catch, each with one example:
 Known wrong blocks:
 
 - `echo > file` counts as emptying. It leaves only a line break.
+- `source .env` counts, though it only loads the values, because the next command can print them.
 - A public certificate that ends in `.pem` counts as a secret: `openssl x509 -in cert.pem -text`, `cp cert.pem backup/`, `curl -O https://example.com/root.pem`.
 - A secret name that a command only writes or edits still counts: `sed -i 's/a/b/' .env`, `sort -o out.key in.txt`.
 - A value written onto its option can count as a file: `curl -oserver.key https://example.com/`.
@@ -101,7 +106,7 @@ Known wrong blocks:
 
 ## never-delete
 
-What it blocks: `rm`, `rmdir`, `unlink`, `shred`, `find ... -delete`, `find ... -exec rm`, `git clean` with force and `rsync` with a `--delete` option, `--del`, `--remove-source-files` or `--remove-sent-files`, including chained, wrapped, looped and `bash -c` forms. Force is `--force`, also shortened as far as `--f`, or an `f` among the short flags. The value of an option is not read as a flag, so the `-n` in `git clean -fde -n` or `rsync -a --delete -f -n a/ b/` is no dry run. A dry run (`-n` or `--dry-run`) passes for both `git clean` and `rsync`. `clean` must be the git command itself, so `git push -f origin clean` passes.
+What it blocks: `rm`, `rmdir`, `unlink`, `shred`, `find ... -delete`, `find ... -exec rm`, `git clean` with force and `rsync` with a `--delete` option, `--del`, `--remove-source-files` or `--remove-sent-files`, including chained, wrapped, looped and `bash -c` forms. Force is `--force`, also shortened as far as `--f`, or an `f` among the short flags. The value of an option is not read as a flag, so the `-n` in `git clean -fde -n` or `rsync -a --delete -f -n a/ b/` is no dry run. A dry run (`-n` or `--dry-run`) passes for both `git clean` and `rsync`. `git` takes shortened long options, so `--dry` is a dry run and the `-n` in `git clean -fd --excl -n` is not. `clean` must be the git command itself, so `git push -f origin clean` passes.
 
 A file tool with a path is blocked when its name counts as deleting:
 
@@ -143,6 +148,10 @@ What it blocks, and which words count as files:
 
 An option in these lists is also skipped as the last letter of a cluster, so `curl -sSLo server.key https://example.com/` passes.
 
+A secret picked by name counts too: the value of `--include` for `grep` and `rsync`, and of `-g`, `--glob` or `--iglob` for `rg`, as in `grep -r --include=.env '' .` or `rg -g .env KEY`. The value of `--exclude` or `--exclude-dir` does not count, nor a glob that starts with `!`. `rg --files` only lists names, so it passes.
+
+A `name=value` word whose value holds a blank is text and not a file, as in `curl -F 'note=see .env docs'`. It is still read when the value starts with `@` or `<`, or when the word is a long option, as in `wget --post-file='my dir/.env'`. A name in a comma list, in quotes after `@`, joined to `-T`, or with a final `~` of a backup copy counts as well.
+
 Also `<` from a secret file into any command, and a file tool whose name says read, open, view, cat, get or load with such a path.
 
 A key handed to a program with `-i`, `--cert` or `--key` is not a read: the program uses it and shows nothing of it. So `ssh -i deploy.pem`, `scp -i deploy.pem app.tgz` and `curl --cert client.pem --key client.key` pass, and `openssl genrsa -out server.key` passes because it only writes the key.
@@ -175,7 +184,7 @@ Do it safely: name the single file you need that is not a secret, for example `l
 What it blocks: a scan of the whole home folder (`~`, `$HOME`, `${HOME}`, a home folder written out in full), of the folder that holds all home folders (`/home` and its macOS equivalent) or of `/`, each also with `/*` after it:
 
 - `find`, `du`, `rsync`, `tree`, `ncdu`, `zip` given it
-- `tar` packing it, also as `-C $HOME .`, `-C $HOME *` or `--directory=/ .`
+- `tar` packing it, also as `-C $HOME .`, `-C$HOME .`, `-C $HOME *` or `--directory=/ .`. A first word with no dash that has an `x`, as in `tar zxvf`, means unpacking
 - `fd` and `fdfind` with it after the search word, as in `fd . $HOME`
 - `rg`, `ag`, recursive `grep` and `ls -R` run over it
 - a search, grep, glob or find tool pointed there, also as `/**` and what follows it
@@ -195,7 +204,7 @@ What it blocks when the place is protected:
 - a redirect (`>`, `>>`) into it
 - `cp`, `mv`, `install`, `ln` writing to it: the folder given with `-t` or `--target-directory`, else the last argument, also when that is `.git` itself (`mv x .git`)
 - `rsync`, `scp`, `truncate`, `patch`, and `sed` with `-i` or `--in-place`, with it as the last argument, and `dd` with `of=` there
-- `tar` unpacking into it with `-C` or `--directory`, and `unzip` with `-d`
+- `tar` unpacking into it with `-C` (also joined, as `-C/etc`) or `--directory`, also when the first word has no dash, as in `tar zxvf`, and `unzip` with `-d`
 - `touch`, `mkdir`, `tee`, `chmod`, `chown` naming it anywhere (the file given with `--reference`, or with `-r` to `touch`, is only read)
 - downloads into it: `curl` or `wget` with `-o`, `-O` or `--output`, `curl --output-dir`, and `wget -P` or `--directory-prefix`
 - a file tool whose name says write, edit, create, patch, append, move or copy with such a path

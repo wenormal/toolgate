@@ -155,12 +155,26 @@ def test_a_default_that_is_not_json_is_left_out_and_named_once(capsys):
         return "ran"
 
     err = capsys.readouterr().err
-    assert "the default of file cannot be turned into JSON" in err
+    assert "the default of file is not text or a path" in err
     assert shell() == "ran"
     assert shell("ls") == "ran"
     assert capsys.readouterr().err == ""
     with pytest.raises(Blocked):
         shell("rm a.txt")
+
+
+def test_a_default_that_is_not_text_is_left_out_and_named_once(capsys):
+    @guard(GATE)
+    def shell(command="ls", path=0):
+        return path
+
+    assert capsys.readouterr().err.count("the default of path is not text or a path") == 1
+    assert shell() == 0
+    assert shell("ls") == 0
+    assert capsys.readouterr().err == ""
+    with pytest.raises(Blocked) as info:
+        shell(path=0)
+    assert info.value.rule_id == "input-invalid"
 
 
 def test_a_passed_value_that_is_not_json_is_still_invalid():

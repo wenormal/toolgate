@@ -12,10 +12,8 @@ import time
 from importlib import resources
 from pathlib import Path
 
-from . import __version__
+from . import __version__, engine
 from .engine import FIELDS, _compile, _sets, decide, load_rules
-from .normalize import normalize
-from .shell import NestedTooDeep, parse_commands
 from .types import INPUT_CAP, RuleLoadError
 
 BENCH_LIMIT_MS = 5.0
@@ -259,12 +257,29 @@ def _best_ms(work, repeats: int = 1) -> float:
     return best
 
 
-def _read(text: str) -> None:
-    """What the engine does to read a command before it checks any rule."""
+def _timed_decision(call: dict, rules: list) -> tuple[float, float]:
+    """(total ms, reading ms) of one decision, both taken from the same run."""
+    spent = [0.0]
+    real = {name: getattr(engine, name) for name in ("normalize", "parse_commands")}
+
+    def clocked(work):
+        def run(*args, **kwargs):
+            start = time.perf_counter()
+            try:
+                return work(*args, **kwargs)
+            finally:
+                spent[0] += (time.perf_counter() - start) * 1000.0
+
+        return run
+
+    for name, work in real.items():
+        setattr(engine, name, clocked(work))
     try:
-        parse_commands(normalize(text))
-    except NestedTooDeep:
-        pass  # refusing to read further is the answer, and it has been timed
+        total = _best_ms(lambda: decide(call, rules))
+    finally:
+        for name, work in real.items():
+            setattr(engine, name, work)
+    return total, spent[0]
 
 
 def _worst_decision(rules: list, inputs: list) -> tuple[float, float, str]:
@@ -273,9 +288,9 @@ def _worst_decision(rules: list, inputs: list) -> tuple[float, float, str]:
     timed = []
     for name, text in inputs:
         call = {"tool": tool, "input": {"command": text}}
-        timed.append((_best_ms(lambda: decide(call, rules), repeats=3), name, text))
-    total, name, text = max(timed, key=lambda item: item[0])
-    return total, _best_ms(lambda: _read(text), repeats=3), name
+        total, reading = min(_timed_decision(call, rules) for _ in range(3))
+        timed.append((total, reading, name))
+    return max(timed, key=lambda item: item[0])
 
 
 def _patterns(rule) -> list:
@@ -340,8 +355,10 @@ def _cmd_bench(args) -> int:
     print(f"  p50  {_percentile(times, 0.50):.2f} ms")
     print(f"  p95  {_percentile(times, 0.95):.2f} ms")
     print(f"slowest input tried, whole pack, one input of {size:,} characters")
+    # rounded first, so the two parts add up to the total as printed
+    total, reading = round(total, 1), round(reading, 1)
     print(f"  reading the command  {reading:.1f} ms")
-    print(f"  checking the rules   {max(0.0, total - reading):.1f} ms")
+    print(f"  checking the rules   {total - reading:.1f} ms")
     print(f"  total                {total:.1f} ms (input: {name})")
     if worst:
         rid, ms = max(worst, key=lambda item: item[1])
