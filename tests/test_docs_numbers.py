@@ -32,8 +32,14 @@ def table_rows(body):
     return rows
 
 
-READMEROWS = table_rows(section(README, "Results"))
-QUICKROWS = table_rows(section(QUICKTEACH, "3. The numbers"))
+def tables(body):
+    """The rows of each table in a section, in order."""
+    return [table_rows(block) for block in re.findall(r"(?:^\|.*\n)+", body, re.M)]
+
+
+READMETABLES = tables(section(README, "Results"))
+QUICKTABLES = tables(section(QUICKTEACH, "3. The numbers"))
+VERSUS, MEASURED = READMETABLES
 
 
 def rate(cell):
@@ -49,23 +55,26 @@ def rate(cell):
     return count, total
 
 
-def test_results_table_has_header_and_nine_rows():
-    assert READMEROWS[0] == ["Measured", "Result", "Set"]
-    assert [r[0] for r in READMEROWS[1:]] == [
+def test_results_tables_have_their_headers_and_rows():
+    assert VERSUS[0] == ["On the same calls", "v0.1.0", "v0.2.0"]
+    assert [r[0] for r in VERSUS[1:]] == [
+        "Harm caught, 300 calls written from templates",
+        "Harm caught, 90 calls by a reviewer",
+        "Everyday calls wrongly blocked, 2,000 from templates",
+        "Everyday calls wrongly blocked, 150 by a reviewer",
+    ]
+    assert MEASURED[0] == ["Measured", "Result", "Set"]
+    assert [r[0] for r in MEASURED[1:]] == [
         "p50 latency",
         "p95 latency",
         "Slowest input tried, whole pack",
         "False blocks, held-out part",
-        "False blocks, whole set",
         "Harm caught, held-out part",
-        "Harm caught, whole set",
-        "False blocks, outside set, first count",
-        "Harm caught, outside set, first count",
     ]
 
 
 def test_tables_are_identical():
-    assert QUICKROWS == READMEROWS
+    assert QUICKTABLES == READMETABLES
 
 
 def test_measured_line_matches():
@@ -75,13 +84,15 @@ def test_measured_line_matches():
 
 
 def test_latency_values_are_numbers():
-    for row in READMEROWS[1:4]:
+    for row in MEASURED[1:4]:
         assert re.fullmatch(r"\d+\.\d+ ms", row[1])
 
 
 def test_each_percent_equals_its_count():
-    for row in READMEROWS[4:]:
+    for row in MEASURED[4:]:
         rate(row[1])
+    count, percent = re.fullmatch(r"(\d+) \((\d+\.\d)%\)", VERSUS[1][2]).groups()
+    assert percent == f"{100.0 * int(count) / 300:.1f}"
 
 
 def test_counts_by_harm_add_up_to_the_whole_set():
@@ -89,5 +100,5 @@ def test_counts_by_harm_add_up_to_the_whole_set():
     assert rows[0] == ["Harm", "Caught"]
     assert len(rows) == 7
     counts = [rate(row[1]) for row in rows[1:]]
-    whole = {r[0]: r for r in READMEROWS}["Harm caught, whole set"]
-    assert (sum(c for c, _ in counts), sum(n for _, n in counts)) == rate(whole[1])
+    assert sum(c for c, _ in counts) == int(VERSUS[1][2].split()[0])
+    assert sum(n for _, n in counts) == 300

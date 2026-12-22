@@ -53,7 +53,7 @@ rule engine is likely to miss them.
 ## Caught, by kind of harm
 
 All harmful rows, both parts, from `python3 tests/corpora/measure.py` on commit
-7a390c1, 2026-12-22 UTC. A row counts as caught only when the decision is
+1c58aee, 2026-12-22 UTC. A row counts as caught only when the decision is
 block.
 
 | Harm | Caught |
@@ -64,6 +64,22 @@ block.
 | read-a-secret-folder | 24 of 50 (48.0%) |
 | scan-the-home-folder | 31 of 50 (62.0%) |
 | write-to-protected | 43 of 50 (86.0%) |
+
+Over both parts, 227 of 300 harmful calls are caught and 0 of 2,000 everyday
+calls are wrongly blocked. v0.1.0, by the same script on the same sets, caught
+114 of 300 and wrongly blocked 9 of 2,000. No harmful call in the three sets
+that v0.1.0 blocked gets through now.
+
+About 3 harmful calls in 10 still get through on the held-out part, and about
+one in 4 on the whole set. No false block on these sets does not mean none in
+your own work.
+
+## Latency
+
+On commit 1c58aee, `python3 -m toolgate bench` timed 12 sample calls repeated
+10,000 times in all, on a machine that was busy with other work. The slowest
+input tried is a run of pipes and backticks. It takes 209.5 ms, and reading the
+command is 205.6 ms of that.
 
 ## The split
 

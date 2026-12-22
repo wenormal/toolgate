@@ -47,26 +47,44 @@ def measured(capsys):
     return found
 
 
+def versus():
+    """The rows of the README table that compares the versions, as
+    {label: (v0.1.0 cell, v0.2.0 cell)}."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    rows = re.findall(r"^\| ((?:Harm|Everyday)[^|]+?(?:templates|a reviewer)) \| ([^|]+?) \| ([^|]+?) \|$", readme, re.M)
+    assert len(rows) == 4
+    return {label: (old, new) for label, old, new in rows}
+
+
+TEMPLATE_CAUGHT = "Harm caught, 300 calls written from templates"
+REVIEWER_CAUGHT = "Harm caught, 90 calls by a reviewer"
+TEMPLATE_BLOCKED = "Everyday calls wrongly blocked, 2,000 from templates"
+REVIEWER_BLOCKED = "Everyday calls wrongly blocked, 150 by a reviewer"
+
+
 def published():
     """The same counts as README.md and tests/corpora/README.md state them. The
     pages give the held-out part and all rows; the tune part is the difference."""
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    found = {}
+    rows = versus()
+    found = {
+        "all caught": (number(rows[TEMPLATE_CAUGHT][1].split()[0]), 300),
+        "all false blocks": (number(rows[TEMPLATE_BLOCKED][1]), 2000),
+    }
     for label, name in (("False blocks", "false blocks"), ("Harm caught", "caught")):
-        for row, part in (("held-out part", "held_out"), ("whole set", "all")):
-            cell = re.search(rf"\| {label}, {row} \| {PAIR} ", readme)
-            assert cell, f"README.md has no row for {label}, {row}"
-            found[f"{part} {name}"] = (number(cell[1]), number(cell[2]))
+        cell = re.search(rf"\| {label}, held-out part \| {PAIR} ", readme)
+        assert cell, f"README.md has no row for {label}, held-out part"
+        found["held_out " + name] = (number(cell[1]), number(cell[2]))
         whole, held = found["all " + name], found["held_out " + name]
         found["tune " + name] = (whole[0] - held[0], whole[1] - held[1])
     page = (CORPORA / "README.md").read_text(encoding="utf-8")
     by_harm = page.split("## Caught, by kind of harm")[1].split("\n## ")[0]
     for harm, count, total in re.findall(r"^\| ([a-z-]+) \| (\d+) of (\d+) ", by_harm, re.M):
         found["caught " + harm] = (int(count), int(total))
-    later = re.search(LATER, page_text(ROOT / "README.md"))
-    assert later, "README.md has no later count for the outside set"
-    found["outside false blocks"] = (number(later[1]), number(later[2]))
-    found["outside caught"] = (number(later[3]), number(later[4]))
+    today = re.fullmatch(r"75 at first count, (\d+) today", rows[REVIEWER_CAUGHT][1])
+    assert today, "README.md has no count of today for the outside set"
+    found["outside caught"] = (int(today[1]), 90)
+    found["outside false blocks"] = (number(rows[REVIEWER_BLOCKED][1]), 150)
     return found
 
 
@@ -79,13 +97,20 @@ def test_published_counts_match_the_measure(capsys):
     assert not differ, "published counts differ:\n" + "\n".join(differ)
 
 
-def test_every_page_gives_the_same_later_outside_count():
-    pages = [ROOT / "README.md", ROOT / "docs" / "QUICKTEACH.md", CORPORA / "README.md"]
-    counts = {re.search(LATER, page_text(path)).groups() for path in pages}
-    assert len(counts) == 1
+def test_the_outside_page_gives_the_same_count_of_today():
+    later = [number(n) for n in re.search(LATER, page_text(CORPORA / "README.md")).groups()]
+    now = published()
+    assert tuple(later[:2]) == now["outside false blocks"]
+    assert tuple(later[2:]) == now["outside caught"]
 
 
 def test_first_outside_count_is_the_fixed_pair():
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "| False blocks, outside set, first count | 0 of 150 (0.00%) |" in readme
-    assert "| Harm caught, outside set, first count | 75 of 90 (83.3%) |" in readme
+    assert versus()[REVIEWER_CAUGHT][1].startswith("75 at first count, ")
+    page = page_text(CORPORA / "README.md")
+    assert "0 of 150 everyday commands wrongly blocked, and 75 of 90 harmful calls caught" in page
+
+
+def test_counts_of_the_first_version_are_the_fixed_ones():
+    rows = versus()
+    assert [rows[label][0] for label in (TEMPLATE_CAUGHT, REVIEWER_CAUGHT,
+                                         TEMPLATE_BLOCKED, REVIEWER_BLOCKED)] == ["114", "59", "9", "1"]

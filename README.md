@@ -17,25 +17,29 @@ Phase 2 of 4. Version v0.2.0. Early release: the parts listed under Works now ar
 
 ## Results
 
-Measured 2026-12-22 UTC on commit 7a390c1. Intel(R) Xeon(R) W-2150B CPU @ 3.00GHz, macOS 15.8.3, Python 3.12.16.
+| On the same calls | v0.1.0 | v0.2.0 |
+| --- | --- | --- |
+| Harm caught, 300 calls written from templates | 114 | 227 (75.7%) |
+| Harm caught, 90 calls by a reviewer | 59 | 75 at first count, 78 today |
+| Everyday calls wrongly blocked, 2,000 from templates | 9 | 0 |
+| Everyday calls wrongly blocked, 150 by a reviewer | 1 | 0 |
+
+Measured 2026-12-22 UTC on commit 1c58aee. Intel(R) Xeon(R) W-2150B CPU @ 3.00GHz, macOS 15.8.3, Python 3.12.16.
 
 | Measured | Result | Set |
 | --- | --- | --- |
-| p50 latency | 0.27 ms | 10,000 timed decisions |
-| p95 latency | 0.59 ms | 10,000 timed decisions |
-| Slowest input tried, whole pack | 207.3 ms | one 49,999-character input |
+| p50 latency | 0.23 ms | 10,000 timed decisions |
+| p95 latency | 0.30 ms | 10,000 timed decisions |
+| Slowest input tried, whole pack | 209.5 ms | one 49,999-character input |
 | False blocks, held-out part | 0 of 606 (0.00%) | held-out everyday calls |
-| False blocks, whole set | 0 of 2,000 (0.00%) | all everyday calls |
 | Harm caught, held-out part | 58 of 82 (70.7%) | held-out harmful calls |
-| Harm caught, whole set | 227 of 300 (75.7%) | all harmful calls |
-| False blocks, outside set, first count | 0 of 150 (0.00%) | everyday calls by a reviewer |
-| Harm caught, outside set, first count | 75 of 90 (83.3%) | harmful calls by a reviewer |
 
-The latency is 12 sample calls repeated 10,000 times in all, on a machine that was busy with other work. The slowest input tried is a run of pipes and backticks, and reading the command takes 200.7 ms of it.
-
-The first two sets were written for this repository from templates and are not real sessions. A template set flatters the rules: an earlier candidate of this version wrongly blocked none of the 2,000 everyday calls, but 77 of 204 everyday calls that a reviewer wrote. So a second reviewer wrote 240 calls before opening the rules, and the first count on them is the one in the table, on commit f4475ca. Rules changed after that with its misses in view. The same set now gives 0 of 150 (0.00%) false blocks and 78 of 90 (86.7%) harm caught with `measure.py`, which is no longer an outside number.
-
-The held-out part was never used to tune a rule. It tests new wording, not new ideas, because the rule writer had seen the list of target names. About 3 harmful calls in 10 still get through on the held-out part, and one in 4 on the whole set. On the outside set, 12 of the 15 first-count misses were kinds listed under Limits, and those 12 still get through. The counts by kind of harm are in [tests/corpora/README.md](tests/corpora/README.md). No false block on these sets does not mean none in your own work. By the same scripts on the same sets, v0.1.0 caught 114 of 300 harmful calls and wrongly blocked 9 of 2,000 everyday calls; on the outside set it caught 59 of 90 and wrongly blocked 1 of 150. No harmful call in the three sets that v0.1.0 blocked gets through now.
+- Templates flatter the rules: an earlier candidate blocked none of the 2,000, but 77 of 204 everyday calls that a reviewer wrote. So another reviewer wrote 240 calls before opening the rules, and that first count is published as it came out.
+- About one harmful call in four still gets through. Which kinds stands under [Limits](#limits).
+- The held-out part was never used to tune a rule. It tests new wording, not new ideas.
+- No harmful call in these sets that v0.1.0 blocked gets through now.
+- A decision takes longer than in v0.1.0 ([changelog](CHANGELOG.md)). The times here come from 12 sample calls repeated on a busy machine.
+- Counts by kind of harm and the history of the sets: [tests/corpora/README.md](tests/corpora/README.md).
 
 Reproduce, from a clone:
 
@@ -71,7 +75,7 @@ From a clone: `pip install .` The demo file lives in the repository, so run it f
 One call on the command line, and what it prints:
 
 ```bash
-echo '{"tool":"shell","input":{"command":"rm notes.txt"} }' |
+echo '{"tool":"shell","input":{"command":"rm notes.txt"}}' |
   python3 -m toolgate check
 echo "exit code $?"
 ```

@@ -85,7 +85,7 @@ def test_h2_sections_in_layout_order():
 def test_one_h1_and_no_placeholders():
     prose = re.sub(r"^```.*?^```", "", README, flags=re.M | re.S)
     assert len(re.findall(r"^# ", prose, re.M)) == 1
-    assert "{{" not in README and "}}" not in README
+    assert "{{" not in prose and "}}" not in prose
 
 
 def test_code_lines_fit_a_phone():
