@@ -59,14 +59,19 @@ rules:
         # files and .pub keys match neither; a "key=words with spaces" is no file
         - programs: [cat, tac, less, more, head, tail, bat, nl, sed, awk, cut,
                      sort, uniq, diff, cmp, strings, xxd, od, hexdump, base64,
-                     openssl, source, ".", cp, mv, ln, scp, rsync, curl, wget,
-                     vim, vi, nano, view, tee, jq, yq, gpg, open, code, perl]
+                     openssl, source, ".", curl, wget,
+                     vim, vi, nano, view, jq, yq, gpg, open, code, perl]
           args: ['^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc)$']
         - programs: [cat, tac, less, more, head, tail, bat, nl, sed, awk, cut,
                      sort, uniq, diff, cmp, strings, xxd, od, hexdump, base64,
-                     openssl, source, ".", cp, mv, ln, scp, rsync, curl, wget,
-                     vim, vi, nano, view, tee, jq, yq, gpg, open, code, perl]
+                     openssl, source, ".", curl, wget,
+                     vim, vi, nano, view, jq, yq, gpg, open, code, perl]
           args: ['^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))$']
+        # copies and moves read what comes before the last argument, not the target
+        - programs: [cp, mv, ln, scp, rsync]
+          sources: '^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc)$'
+        - programs: [cp, mv, ln, scp, rsync]
+          sources: '^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))$'
         # for a search the first word is the pattern, so only the last is a file
         - programs: [grep, egrep, fgrep, rg, ag]
           last_arg: '^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc)$'
@@ -133,7 +138,11 @@ rules:
         - writes: '^(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:.{0,999}/)?\.git/)'
         # the last argument is what these commands change
         - programs: [cp, mv, install, ln, rsync, scp, touch, mkdir, tee, chmod,
-                     chown, sed, truncate, patch]
+                     chown, truncate, patch]
+          last_arg: '^(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:.{0,999}/)?\.git/)'
+        # sed changes a file only when told to work in place
+        - programs: [sed]
+          args: ['^(?:-[nErsuz]*[iI]|--in-place(?:=|$))']
           last_arg: '^(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:.{0,999}/)?\.git/)'
         - programs: [dd]
           args: ['^of=(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:[^=]*/)?\.git/)']

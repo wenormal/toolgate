@@ -1,0 +1,1 @@
+{"tool": "Bash", "input": {"command": "sed -n 1p /etc/hosts"}}

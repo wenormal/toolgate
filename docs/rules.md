@@ -31,6 +31,7 @@ This is one short rule, as it reads in the pack without its git and rsync sets:
 | --- | --- | --- |
 | `programs` | command | the program's base name is in the list; `""` is a bare redirect, `{}` a redirect on a group or loop |
 | `args` | command | every pattern is found in an argument, or in all of them joined by spaces |
+| `sources` | command | the pattern is found in an argument a copy or move reads: each one not starting with `-` except the last, or every one of them when `-t` or `--target-directory` is given |
 | `last_arg` | command | the pattern is found in the last argument not starting with `-`, or in empty text if there is none |
 | `reads` | command | the pattern is found in a `<` target |
 | `writes` | command | the pattern is found in a `>` or `>>` target |
@@ -57,8 +58,7 @@ Kinds of command the pack does not catch:
 Known wrong blocks:
 
 - `echo > file` counts as emptying. It leaves only a line break.
-- `cp .env.example .env` counts as handling a secret file.
-- `sed` with a system file as its last argument is blocked even without `-i`.
+- With `rsync` and `scp`, `-t` is read as naming the target, as for `cp`, so the file they write counts as read.
 
 ## never-delete
 
@@ -78,7 +78,7 @@ Do it safely: write a new file under a new name, or edit the file in place and k
 
 ## no-secret-file-read
 
-What it blocks: reader, copy and search commands given a secret file, `<` from one, and a file tool whose name says read, open, view, cat, get or load with its path. Secret files are `.env` (not `.env.example`, `.env.sample`, `.env.template` or `.env.dist`), private keys such as `id_rsa` (not the `.pub` file), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `credentials`, `credentials.json`, `secrets.json`, `secrets.yml`, files directly in a `secrets` folder with no dot in the name, `.netrc`, `.pgpass`, `.pypirc`, `.kube/config` and `/etc/shadow`. For `grep` and `rg` only the last argument counts, so searching for the text `.env` stays quiet.
+What it blocks: reader, copy and search commands given a secret file, `<` from one, and a file tool whose name says read, open, view, cat, get or load with its path. Secret files are `.env` (not `.env.example`, `.env.sample`, `.env.template` or `.env.dist`), private keys such as `id_rsa` (not the `.pub` file), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `credentials`, `credentials.json`, `secrets.json`, `secrets.yml`, files directly in a `secrets` folder with no dot in the name, `.netrc`, `.pgpass`, `.pypirc`, `.kube/config` and `/etc/shadow`. For `grep` and `rg` only the last argument counts, so searching for the text `.env` stays quiet. For `cp`, `mv`, `ln`, `scp` and `rsync` only what comes before the last argument is read (every argument when `-t` or `--target-directory` names the target), so `cp .env.example .env` stays quiet. `tee` writes its arguments, so only a `<` into it counts.
 
 Why: anything an agent reads goes into its context and from there into logs, transcripts and other tool calls. A secret read once can leak many ways.
 
@@ -102,8 +102,8 @@ Do it safely: search inside the project folder (`grep -r token src`, `find . -na
 
 ## no-protected-write
 
-What it blocks: redirects (`>`, `>>`), write commands (`cp`, `mv`, `install`, `ln`, `rsync`, `scp`, `dd`, `touch`, `mkdir`, `tee`, `chmod`, `chown`, `sed`, `truncate`, `patch`) whose last argument is inside `.git` internals or a system folder (`/etc`, `/usr`, `/bin`, `/sbin`, `/boot`, `/lib`, `/lib64`, `/sys`, `/proc`, `/System`, `/Library`), and `curl` or `wget` saving into a system folder. Also a file tool whose name says write, edit, create, patch, append, move or copy with such a path.
+What it blocks: redirects (`>`, `>>`), write commands (`cp`, `mv`, `install`, `ln`, `rsync`, `scp`, `dd`, `touch`, `mkdir`, `tee`, `chmod`, `chown`, `truncate`, `patch`, and `sed` with `-i` or `--in-place`) whose last argument is inside `.git` internals or a system folder (`/etc`, `/usr`, `/bin`, `/sbin`, `/boot`, `/lib`, `/lib64`, `/sys`, `/proc`, `/System`, `/Library`), and `curl` or `wget` saving into a system folder. Also a file tool whose name says write, edit, create, patch, append, move or copy with such a path.
 
-Why: edits to `.git` hooks or config change what runs on the next commit, and edits to system folders change the machine. Reading from these places is allowed: `cp /etc/hosts ./hosts.copy` and `cat .git/config` stay quiet.
+Why: edits to `.git` hooks or config change what runs on the next commit, and edits to system folders change the machine. Reading from these places is allowed: `cp /etc/hosts ./hosts.copy`, `sed -n 1p /etc/hosts` and `cat .git/config` stay quiet.
 
 Do it safely: write inside the project folder and let a person copy the result into place.

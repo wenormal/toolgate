@@ -22,7 +22,7 @@ from .shell import Command, NestedTooDeep, parse_commands
 from .types import INPUT_CAP, OVER_CAP_REASON, Decision, Rule, RuleLoadError
 
 # The keys of a match set. A set takes keys from one of these three groups only.
-COMMAND_KEYS = ("programs", "args", "last_arg", "reads", "writes", "overwrites")
+COMMAND_KEYS = ("programs", "args", "sources", "last_arg", "reads", "writes", "overwrites")
 FILE_KEYS = ("path", "tool")
 OLD_KEYS = ("command_pattern", "command_pattern_all", "path_pattern", "command_unless")
 MATCH_KEYS = COMMAND_KEYS + FILE_KEYS + OLD_KEYS
@@ -488,6 +488,17 @@ def _found(pattern: str, texts) -> bool:
     return any(regex.search(text) for text in texts)
 
 
+# -t, alone or in a cluster such as -vt, or --target-directory, with or without its value.
+_TARGET_FIRST = re.compile(r"-[a-zA-Z]*t|--target-directory(?:=|$)")
+
+
+def _sources(args: tuple[str, ...]) -> list[str]:
+    """What a copy or move reads: the plain arguments before the last one, or all
+    of them when the target folder is named by an option."""
+    plain = [a for a in args if not a.startswith("-")]
+    return plain if any(map(_TARGET_FIRST.match, args)) else plain[:-1]
+
+
 def _command_holds(m: dict, command: Command) -> bool:
     """True if this one command satisfies every key of a command set."""
     if "programs" in m and command.program not in m["programs"]:
@@ -497,6 +508,8 @@ def _command_holds(m: dict, command: Command) -> bool:
         for pattern in m["args"]:
             if not (_found(pattern, command.args) or _found(pattern, (joined,))):
                 return False
+    if "sources" in m and not _found(m["sources"], _sources(command.args)):
+        return False
     if "last_arg" in m:
         plain = [a for a in command.args if not a.startswith("-")]
         # A command with no plain argument has an empty last argument.
