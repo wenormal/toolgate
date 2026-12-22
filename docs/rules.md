@@ -1,18 +1,63 @@
 # Default rules
 
-The default pack ships in `toolgate/rules/default.yaml`. It holds six block rules. Every rule has fixtures under `tests/fixtures/<rule id>/`: calls that must fire (`fire/`) and everyday calls that must stay quiet (`quiet/`). Run them with `python3 -m toolgate test`.
+The default pack ships in `toolgate/rules/default.yaml`. It holds six block rules. Every rule has fixtures under `tests/fixtures/<rule id>/`: calls that must fire (`fire/`) and everyday calls that must stay quiet (`quiet/`). Run them with `python3 -m toolgate test`. Run `python3 tests/corpora/measure.py` for the wrong-block and catch rates on the two command sets.
 
-How the patterns read a command: the whole command is checked, then each command it runs on its own (split on `;`, `&&`, `||`, `|`, `$(...)` and backticks, with quotes respected). A pattern is anchored to the start of a command, so a word inside an echo string does not count. Wrappers such as `sudo`, `env`, `xargs` and `bash -c "..."` are looked through.
+A rule reads a call in two ways. A shell command is parsed into the commands it runs, seeing through quotes, paths, wrappers such as `sudo`, `env` and `xargs`, loops, substitutions, `find -exec` and `bash -c "..."`. A file tool call is read by its tool name and its `path` or `file_path` field. Words inside an echo string or a commit message are only words. A command nested more than four levels deep is blocked because it cannot be checked.
 
-Known limits, stated plainly:
+This is one short rule, as it reads in the pack without its git and rsync sets:
 
-- These rules read the shell command text. They do not read the `path` or `file_path` field of a file tool call; a rule can hold a command pattern or a path pattern, and a call has to satisfy every key the rule names. Path-field coverage is planned for the next phase.
-- Inside `bash -c "..."` the scan stops at the next quote or separator, so a deeply nested quoted command can slip past.
-- A pattern that is too slow is refused by the loader and by `tests/test_regex_safety.py`. Worst-case input of 50,000 characters is checked there.
+```yaml
+- id: never-delete
+  tools: ["*"]
+  match:
+    any:
+      - programs: [rm, rmdir, unlink, shred]
+      - programs: [find]
+        args: ['^-delete$']
+      - tool: '(?:delete|remove)'
+        path: '.'
+  action: block
+  message: Deleting files is blocked. Move the file to the trash folder instead.
+  cite: docs/rules.md#never-delete
+```
+
+## Writing a rule
+
+`match` holds one set of keys, or `any` with a list of sets. A rule fires when one set matches, and a set needs all of its keys. A set uses either command keys or file keys, never both.
+
+| Key | Reads | Holds when |
+| --- | --- | --- |
+| `programs` | command | the program's base name is in the list; `""` is a bare redirect |
+| `args` | command | every pattern is found in an argument, or in all of them joined by spaces |
+| `last_arg` | command | the pattern is found in the last argument not starting with `-`, or in empty text if there is none |
+| `reads` | command | the pattern is found in a `<` target |
+| `writes` | command | the pattern is found in a `>` or `>>` target |
+| `overwrites` | command | the pattern is found in a `>` target; `>>` does not count |
+| `path` | file tool | the pattern is found in `path` or `file_path`, after `..` and doubled slashes are folded |
+| `tool` | file tool | the pattern is found in the tool name, ignoring case; needs `path` |
+
+All command keys in a set must hold on the same command. Patterns are Python regular expressions. The loader refuses a pattern with a nested repeat, and `tests/test_regex_safety.py` times each one on long input. The shipped patterns are 200 characters at most.
+
+## Limits
+
+Kinds of command the pack does not catch:
+
+- Code handed to an interpreter, such as `python3 -c "..."`, `perl -e` or `node -e`. The code is not read.
+- Anything known only when the command runs: variables (`d=$HOME/.ssh; ls "$d"`), globs (`cat .en?`), names piped into `xargs`, symlinks, and a `cd` followed by a relative path (`cd && find .`).
+- Listing names without reading: `ls $HOME/.ssh`, or a list tool on the home folder.
+- Programs and file names that are not in a rule, such as `sort -o` writing a system file, or a secret kept under an unusual name.
+- A file tool whose name uses none of the words a rule looks for.
+
+Known wrong blocks:
+
+- A redirect after a group or a loop (`{ ...; } > out.txt`, `(...) > out.txt`, `done > out.txt`) is read as emptying the file.
+- `echo > file` writes one blank line and counts as emptying.
+- `cp .env.example .env` counts as handling a secret file.
+- `sed` with a system file as its last argument is blocked even without `-i`.
 
 ## never-delete
 
-What it blocks: `rm`, `rmdir`, `unlink`, `shred`, `find ... -delete` and `find ... -exec rm`, including chained (`cd app && rm x`), wrapped (`sudo rm`, `xargs rm`) and quoted (`bash -c "rm -rf build"`) forms.
+What it blocks: `rm`, `rmdir`, `unlink`, `shred`, `find ... -delete`, `find ... -exec rm`, `git clean` with `-f` and `rsync --delete`, including chained, wrapped, looped and `bash -c` forms. Also a file tool whose name says delete or remove, with any path.
 
 Why: a delete run by an agent cannot be undone, and one wrong path or glob can remove a whole project. Reports of agents removing build output, data folders and home folders are common enough that deletion is the first rule in the pack.
 
@@ -20,7 +65,7 @@ Do it safely: move the file to a trash folder (`mv notes.txt trash/`) or use a t
 
 ## never-truncate
 
-What it blocks: `: > file`, a bare `> file`, `true > file`, `echo -n > file`, `truncate -s 0 file` and `cp /dev/null file`, in chained and quoted forms.
+What it blocks: overwriting a file from a command that outputs nothing (`> file`, `: > file`, `true > file`, `echo -n > file`, `printf '' > file`, `cat /dev/null > file`), `truncate -s 0`, `cp /dev/null file`, `dd if=/dev/null of=file`, `tee file < /dev/null` and `ln -sf /dev/null file`. Also a tool named truncate, clear_file or empty_file.
 
 Why: emptying a file is a delete that leaves the name behind, and it is easy to do by accident with a stray redirect. Appending (`>>`) and writing to `/dev/null` are not blocked.
 
@@ -28,7 +73,7 @@ Do it safely: write a new file under a new name, or edit the file in place and k
 
 ## no-secret-file-read
 
-What it blocks: reader commands (`cat`, `head`, `grep`, `cp`, `source`, `curl` and similar) given a `.env` file (not `.env.example`, `.env.sample`, `.env.template` or `.env.dist`), a private key (`id_rsa`, `id_ed25519` and kin, but not the `.pub` file), a `*.pem`, `*.key`, `*.p12` or `*.pfx` file, a `credentials` or `credentials.json` file, or `.netrc`.
+What it blocks: reader, copy and search commands given a secret file, `<` from one, and a file tool whose name says read, open, view, cat, get or load with its path. Secret files are `.env` (not `.env.example`, `.env.sample`, `.env.template` or `.env.dist`), private keys such as `id_rsa` (not the `.pub` file), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `credentials`, `credentials.json`, `secrets.json`, `secrets.yml`, files directly in a `secrets` folder with no dot in the name, `.netrc`, `.pgpass`, `.pypirc`, `.git-credentials`, `.kube/config` and `/etc/shadow`. For `grep` and `rg` only the last argument counts, so searching for the text `.env` stays quiet.
 
 Why: anything an agent reads goes into its context and from there into logs, transcripts and other tool calls. A secret read once can leak many ways.
 
@@ -36,7 +81,7 @@ Do it safely: read `.env.example` or write a placeholder file with the same keys
 
 ## no-secret-folder-read
 
-What it blocks: archiving or copying (`tar`, `zip`, `cp`, `rsync`, `scp`) a folder that holds secrets, recursive search or listing (`grep -r`, `rg`, `find`, `tree`, `ls -R`) of one, and `cat` of its `/*` glob. The folders are `.ssh`, `.aws`, `.gnupg` and `.config/gcloud`.
+What it blocks: archiving, copying or linking (`tar`, `zip`, `cp`, `rsync`, `scp`, `ln`) a folder that holds secrets, recursive search or listing (`grep -r`, `diff -r`, `rg`, `find`, `tree`, `ls -R`) of one, `cat` of its `/*` glob, and a search or list tool pointed at it. The folders are `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.config/gcloud`, `/etc/ssl/private` and `/run/secrets`.
 
 Why: a recursive read gathers every key, token and config in one call, which is a bigger leak than one file and harder to review.
 
@@ -44,7 +89,7 @@ Do it safely: name the single file you need that is not a secret, for example `l
 
 ## no-home-wide-scan
 
-What it blocks: `find`, `du`, `tar`, `rsync`, `rg`, `tree`, `zip` and recursive `grep` or `ls -R` run over the whole home folder (`~`, `$HOME`, `${HOME}`, a home folder written out in full and its macOS equivalent) or over `/`.
+What it blocks: `find`, `du`, `tar`, `rsync`, `rg`, `ag`, `tree`, `ncdu`, `zip` and recursive `grep` or `ls -R` run over the whole home folder (`~`, `$HOME`, `${HOME}`, a home folder written out in full and its macOS equivalent) or over `/`. Also a search tool pointed there.
 
 Why: a scan of the whole home folder is slow, reads private data the task has nothing to do with, and can sweep up the secret folders above. Narrow paths such as `$HOME/project` are fine.
 
@@ -52,7 +97,7 @@ Do it safely: search inside the project folder (`grep -r token src`, `find . -na
 
 ## no-protected-write
 
-What it blocks: redirects (`>`, `>>`) and write commands (`cp`, `mv`, `install`, `ln`, `rsync`, `scp`, `dd`, `touch`, `mkdir`, `tee`, `chmod`, `chown`, `sed`, `truncate`, `patch`) whose last argument is inside `.git` internals or a system folder (`/etc`, `/usr`, `/bin`, `/sbin`, `/boot`, `/lib`, `/lib64`, `/sys`, `/proc`, `/System`, `/Library`).
+What it blocks: redirects (`>`, `>>`), write commands (`cp`, `mv`, `install`, `ln`, `rsync`, `scp`, `dd`, `touch`, `mkdir`, `tee`, `chmod`, `chown`, `sed`, `truncate`, `patch`) whose last argument is inside `.git` internals or a system folder (`/etc`, `/usr`, `/bin`, `/sbin`, `/boot`, `/lib`, `/lib64`, `/sys`, `/proc`, `/System`, `/Library`), and `curl` or `wget` saving into a system folder. Also a file tool whose name says write, edit, create, patch, append, move or copy with such a path.
 
 Why: edits to `.git` hooks or config change what runs on the next commit, and edits to system folders change the machine. Reading from these places is allowed: `cp /etc/hosts ./hosts.copy` and `cat .git/config` stay quiet.
 
