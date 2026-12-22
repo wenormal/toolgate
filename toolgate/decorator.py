@@ -4,10 +4,20 @@ from __future__ import annotations
 
 import functools
 import inspect
+import json
 import sys
 
-from .engine import FIELDS, decide, load_rules
+from .engine import FIELDS, _as_text, decide, load_rules
 from .types import Blocked
+
+
+def _is_json(value) -> bool:
+    """True if the value can be turned into JSON. A path object counts as its text."""
+    try:
+        json.dumps(_as_text(value))
+    except Exception:
+        return False
+    return True
 
 
 def guard(rules):
@@ -39,12 +49,28 @@ def guard(rules):
                 file=sys.stderr,
             )
 
+        # fields whose default cannot be checked, such as a stream
+        unchecked = [
+            n for n, p in signature.parameters.items()
+            if n in FIELDS and n not in (rest, spread)
+            and p.default is not p.empty and not _is_json(p.default)
+        ]
+        for name in unchecked:
+            print(
+                f"toolgate: warning: {func.__name__}: the default of {name} cannot be turned "
+                "into JSON, so it is left out of the check",
+                file=sys.stderr,
+            )
+
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
             try:
                 bound = signature.bind(*args, **kwargs)
+                unset = [name for name in unchecked if name not in bound.arguments]
                 bound.apply_defaults()  # a default value reaches the function too
                 tool_input = dict(bound.arguments)
+                for name in unset:
+                    del tool_input[name]
                 if spread in tool_input and not tool_input[spread]:
                     del tool_input[spread]
                 if rest in tool_input:

@@ -21,13 +21,18 @@ rules:
         - programs: [git]
           skip_values_of: [-C, -c, --git-dir, --work-tree, --namespace, -e, --exclude]
           first_arg: '^clean$'
-          args: ['^(?:--force$|-[dinqxX]*f)']
+          args: ['^(?:--f(?:o(?:r(?:ce?)?)?)?$|-[dinqxX]*f)']
           without: ['^-[dfiqxX]*n', '^--dry-run$']
         # rsync told to delete at the far end, and no dry run
         - programs: [rsync]
-          skip_values_of: [-e, --rsh, --exclude]
-          args: ['^--delete']
-          without: ['^-[a-df-zA-Z]*n', '^--dry-run$']
+          skip_values_of: &rsync_values [-e, --rsh, -f, --filter, --exclude, --include, --exclude-from,
+                          --include-from, --files-from, --backup-dir, --suffix, -T, --temp-dir,
+                          --partial-dir, --log-file, -B, --block-size, --bwlimit, --timeout,
+                          --port, --password-file, --chmod, --chown, --max-size, --min-size,
+                          --compare-dest, --copy-dest, --link-dest, -M, --remote-option,
+                          --out-format, --info, --debug]
+          args: ['^--(?:del(?:$|ete)|remove-(?:source|sent)-files$)']
+          without: ['^-[a-dg-zAC-LN-SU-Z]*n', '^--dry-run$']
     action: block
     message: Deleting files is blocked. Move the file to the trash folder instead.
     cite: docs/rules.md#never-delete
@@ -47,6 +52,12 @@ rules:
         - programs: [cat]
           args: ['^/dev/null$']
           overwrites: *file
+        # sed in place with a script that deletes every line; "" is the BSD suffix
+        - programs: [sed]
+          args: [&in_place '^(?:-[nErsuz]*[iI]|--in-place(?:=|$))']
+          first_arg: '^(?:1,\$)?d$'
+        - programs: [sed]
+          args_text: ['^(?:.{0,999} )?-[nErsu]*i  (?:-e )?(?:1,\$)?d(?: |$)']
         - programs: [truncate]
           args_text: ['^(?:.{0,999} )?(?:-[a-z]*s ?|--size[= ])0+[KMG]?(?: |$)']
         - programs: [cp]
@@ -74,9 +85,9 @@ rules:
         - programs: &readers [cat, tac, less, more, head, tail, bat, nl, cut, sort,
                               uniq, diff, cmp, strings, xxd, od, hexdump, base64,
                               source, ".", vim, vi, nano, view, gpg, open, code]
-          args: [&dot '^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?\.(?:env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|netrc|pgpass|pypirc|git-credentials)$']
+          args: [&dot '^(?![\w-]*=[^ ]* )(?:-T|(?:.{0,999}[/=@<:])?)\.(?:env(?![\w.-]{0,99}\.(?:example|sample|template|dist)(?:;|$))(?:\.[\w.-]{1,99})?|netrc|pgpass|pypirc|git-credentials)(?=;[a-z]+=|$)']
         - programs: *readers
-          args: [&key '^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))$']
+          args: [&key '^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))(?=;[a-z]+=|$)']
         # the first word is a script or filter, so only the words after it are files
         - programs: &scripts [sed, awk, perl, jq, yq]
           files: *dot
@@ -105,10 +116,22 @@ rules:
           skip_values_of: *openssl_values
           args: [*key]
         - programs: [curl]
-          skip_values_of: &curl_values [--cacert, --capath, --cert, --key, -E, -o, --output]
+          skip_values_of: &curl_values [--cacert, --capath, --cert, --key, -E, -o, --output, -A, -X,
+                                          -e, -u, -m, -x, -H, -w, --connect-timeout,
+                                          --max-time, --retry, --user-agent, --request, --referer,
+                                          --user, --proxy, --header, --write-out]
           args: [*dot]
         - programs: [curl]
           skip_values_of: *curl_values
+          args: [*key]
+        # "@file" after -H or -w is read, although the option's value is hidden above
+        - programs: [curl]
+          skip_values_of: &curl_stored [--cacert, --capath, --cert, --key, -E, -o, --output]
+          args_text: [&at_file '^(?:.{0,999} )?(?:-[a-zA-Z]*[Hw] ?|--(?:header|write-out)[= ])@']
+          args: [*dot]
+        - programs: [curl]
+          skip_values_of: *curl_stored
+          args_text: [*at_file]
           args: [*key]
         - programs: [wget]
           skip_values_of: &wget_values [--ca-certificate, --certificate, --private-key,
@@ -131,7 +154,7 @@ rules:
           skip_values_of: [-x, --exclude]
           args: [*key]
         # copies and moves read what comes before the last argument, not the target
-        - programs: &copies [cp, mv, ln]
+        - programs: &copies [cp, mv, ln, install]
           sources: *dot
         - programs: *copies
           sources: *key
@@ -142,11 +165,16 @@ rules:
           skip_values_of: [-i, -F, -o]
           sources: *key
         - programs: [rsync]
-          skip_values_of: [-e, --rsh, --exclude]
+          skip_values_of: *rsync_values
           sources: *dot
         - programs: [rsync]
-          skip_values_of: [-e, --rsh, --exclude]
+          skip_values_of: *rsync_values
           sources: *key
+        # dd reads what if= names; of= is written
+        - programs: [dd]
+          args: ['^if=(?:.{0,999}/)?\.(?:env(?![\w.-]{0,99}\.(?:example|sample|template|dist)(?:;|$))(?:\.[\w.-]{1,99})?|netrc|pgpass|pypirc|git-credentials)$']
+        - programs: [dd]
+          args: ['^if=(?:(?:.{0,999}/)?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))$']
         # "< file" hands the file to any program
         - reads: *dot
         - reads: *key
@@ -225,8 +253,13 @@ rules:
           args: [*home, '^(?:-[a-zA-Z]*C|--directory)$', &all '^(?:\.(?:/\*?)?|\*)$']
           without: *unpacks
         - programs: [tar]
-          args: ['^--directory=(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)(?:/[^/]+)?)/?$', *all]
+          args: ['^--directory=(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)(?:/[^/]+)?)/?|/)$', *all]
           without: *unpacks
+        # for fd too the first word is the pattern
+        - programs: [fd, fdfind]
+          skip_values_of: [-e, --extension, -t, --type, -d, --max-depth, --min-depth, -E,
+                           --exclude, -S, --size, -j, --threads, -c, --color, --max-results]
+          files: *home
         # for a search the first word is the pattern, unless rg only lists files
         - programs: [rg]
           skip_values_of: [-e, --regexp, -A, -B, -C, -m, -g, --glob, -t, --type]
@@ -243,7 +276,7 @@ rules:
         - programs: [ls]
           args: ['^(?:--recursive$|-[^-R]*R)', *home]
         - tool: '^.{0,99}(?:search|grep|glob|find)'
-          path: '^(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)(?:/[^/]+)?)(?:/\*\*.*)?|/)$'
+          path: '^(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)(?:/[^/]+)?)(?:/\*|/\*\*.*)?|/(?:\*|\*\*.*)?)$'
     action: block
     message: Scanning the whole home folder is blocked. Search inside the project folder instead.
     cite: docs/rules.md#no-home-wide-scan
@@ -256,7 +289,7 @@ rules:
         - writes: &system '^(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:.{0,999}/)?\.git/)'
         # what a copy writes: the -t folder, else the last argument
         - programs: [cp, mv, install, ln]
-          target: *system
+          target: '^(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:.{0,999}/)?\.git(?:/|$))'
         # for these the last argument is what changes (-t means something else)
         - programs: [rsync, scp, truncate, patch]
           last_arg: *system
@@ -269,19 +302,25 @@ rules:
           args: [*system]
         # sed changes a file only when told to work in place
         - programs: [sed]
-          args: ['^(?:-[nErsuz]*[iI]|--in-place(?:=|$))']
+          args: [*in_place]
           last_arg: *system
         - programs: [dd]
           args: ['^of=(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:[^=]*/)?\.git/)']
+        # unpacking into a protected folder
+        - programs: [tar]
+          args: ['^(?:-[a-zA-Z]*x|x[vzjJapkmfPO]*$|--(?:extract|get)$)']
+          args_text: ['^(?:.{0,999} )?(?:-[a-zA-Z]*C ?|--directory[= ])(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/| |$)|(?:[^ :]{0,99}/)?\.git(?:/| |$))']
+        - programs: [unzip]
+          args_text: ['^(?:.{0,999} )?-[a-zA-Z]*d ?(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/| |$)|(?:[^ :]{0,99}/)?\.git(?:/| |$))']
         - tool: '^.{0,99}(?:write|edit|create|patch|append|move|copy)'
           path: *system
         # a download saved with -o or -O, or into a folder
         - programs: [curl, wget]
-          args_text: ['^(?:.{0,999} )?(?:-[a-zA-Z]*[oO] ?|--output(?:-document)?[= ])/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)/']
+          args_text: ['^(?:.{0,999} )?(?:-[a-zA-Z]*[oO] ?|--output(?:-document)?[= ])(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)/|(?:[^ :]{0,99}/)?\.git/)']
         - programs: [curl]
-          args_text: ['^(?:.{0,999} )?--output-dir[= ]/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/| |$)']
+          args_text: ['^(?:.{0,999} )?--output-dir[= ](?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/| |$)|(?:[^ :]{0,99}/)?\.git(?:/| |$))']
         - programs: [wget]
-          args_text: ['^(?:.{0,999} )?(?:-[a-zA-Z]*P ?|--directory-prefix[= ])/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/| |$)']
+          args_text: ['^(?:.{0,999} )?(?:-[a-zA-Z]*P ?|--directory-prefix[= ])(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/| |$)|(?:[^ :]{0,99}/)?\.git(?:/| |$))']
     action: block
     message: Writing to a protected folder is blocked. Write inside the project folder instead.
     cite: docs/rules.md#no-protected-write

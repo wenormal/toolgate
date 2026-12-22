@@ -407,3 +407,30 @@ def test_options_end_where_the_program_ends_them(line):
 )
 def test_dry_runs_and_own_folders_still_pass(line):
     assert decide(bash(line), PACK).decision == "allow"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git clean -fde -n",
+        "rsync -a --delete --filter -n a/ b/",
+        "rsync -a --delete -f -n a/ b/",
+        "rsync -a --delete -Tn a/ b/",
+        "curl -A -o file:///app/.env",
+        "grep -rne word .env",
+        "cp --target=/tmp .env",
+    ],
+)
+def test_a_value_is_skipped_also_after_a_cluster(line):
+    assert decide(bash(line), PACK).decision == "block"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "curl -sSLo server.key https://example.com/",
+        "grep -rne .env src",
+    ],
+)
+def test_the_value_after_a_cluster_is_not_a_file(line):
+    assert decide(bash(line), PACK).decision == "allow"

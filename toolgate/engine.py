@@ -544,8 +544,9 @@ def _joined(words: tuple[str, ...]) -> tuple[str, ...]:
 # The programs for which -t names the target folder, each with its letters that take a
 # value: in a cluster, whatever follows one of them is that value.
 _TARGET_PROGRAMS = {"cp": "S", "mv": "S", "ln": "S", "install": "ogmS"}
-# -t, alone or in a cluster such as -vt, or --target-directory, with or without its value.
-_TARGET_OPTION = re.compile(r"-[a-su-zA-Z]*t|--target-directory(?:=|$)")  # stops at the first t
+# -t, alone or in a cluster such as -vt, or --target-directory, also shortened (--target),
+# with or without its value.
+_TARGET_OPTION = re.compile(r"-[a-su-zA-Z]*t|--t[a-z-]{0,20}(?:=|$)")  # stops at the first t
 # The option that hands a search or script program its pattern.
 _PATTERN_OPTION = re.compile(r"-[a-zA-Z]*?[ef]|--(?:regexp|expression|file)(?:=|$)")
 
@@ -561,6 +562,17 @@ def _plain(words) -> list[str]:
     return [w for w in words[:end] if not w.startswith("-")] + list(words[end + 1 :])
 
 
+def _takes_next(word: str, options: list[str]) -> bool:
+    """True if the word after this one is the value of a named option: the word is the
+    option, or a cluster such as -fde whose last letter is the first one that is named."""
+    if word in options:
+        return True
+    if len(word) < 3 or word[0] != "-" or not word[1:].isalnum():
+        return False
+    at = next((i for i in range(1, len(word)) if "-" + word[i] in options), 0)
+    return at == len(word) - 1
+
+
 def _kept(args: tuple[str, ...], options: list[str]) -> list:
     """The arguments, with None in place of each value of the named options."""
     kept: list = []
@@ -573,7 +585,7 @@ def _kept(args: tuple[str, ...], options: list[str]) -> list:
         if word == "--":
             kept += args[index:]
             break
-        if word in options:
+        if _takes_next(word, options):
             value = True
         elif word.startswith("--"):
             name, joined, _ = word.partition("=")
@@ -626,7 +638,7 @@ def _files(program: str, words: tuple[str, ...], skipped) -> list[str]:
         option = _PATTERN_OPTION.match(word)
         if not option or (program in ("jq", "yq") and not word.startswith("--")):
             continue  # for jq and yq, -e and -f do not take the filter this way
-        if word[option.end() :] or option[0].endswith("=") or word in skipped:
+        if word[option.end() :] or option[0].endswith("=") or _takes_next(word, skipped):
             return plain
     return plain[1:]
 

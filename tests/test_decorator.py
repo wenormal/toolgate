@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import pytest
@@ -135,3 +136,38 @@ def test_warns_when_values_can_arrive_without_a_name(capsys):
 
     assert "takes *rest" in capsys.readouterr().err
     assert run() == "ran"
+
+
+def test_a_path_object_as_a_default_counts_as_its_text(capsys):
+    @guard(GATE)
+    def shell(command=Path("rm")):
+        return "ran"
+
+    with pytest.raises(Blocked) as info:
+        shell()
+    assert info.value.rule_id == "never-delete"
+    assert capsys.readouterr().err == ""
+
+
+def test_a_default_that_is_not_json_is_left_out_and_named_once(capsys):
+    @guard(GATE)
+    def shell(command="ls", file=sys.stdout):
+        return "ran"
+
+    err = capsys.readouterr().err
+    assert "the default of file cannot be turned into JSON" in err
+    assert shell() == "ran"
+    assert shell("ls") == "ran"
+    assert capsys.readouterr().err == ""
+    with pytest.raises(Blocked):
+        shell("rm a.txt")
+
+
+def test_a_passed_value_that_is_not_json_is_still_invalid():
+    @guard(GATE)
+    def shell(command="ls", file=sys.stdout):
+        return "ran"
+
+    with pytest.raises(Blocked) as info:
+        shell(file=sys.stderr)
+    assert info.value.rule_id == "input-invalid"

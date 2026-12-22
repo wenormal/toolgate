@@ -1,0 +1,1 @@
+{"tool": "shell", "input": {"command": "curl -sSLo server.key https://example.com/"}}

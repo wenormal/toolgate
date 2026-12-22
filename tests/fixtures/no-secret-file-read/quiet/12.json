@@ -1,0 +1,1 @@
+{"tool": "shell", "input": {"command": "curl -F 'file=@report.pdf;type=application/pdf' https://example.com/up"}}
