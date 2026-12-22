@@ -339,7 +339,7 @@ def _cmd_bench(args) -> int:
     print(f"decision latency over {args.calls:,} calls")
     print(f"  p50  {_percentile(times, 0.50):.2f} ms")
     print(f"  p95  {_percentile(times, 0.95):.2f} ms")
-    print(f"worst case, whole pack, one input of {size:,} characters")
+    print(f"slowest input tried, whole pack, one input of {size:,} characters")
     print(f"  reading the command  {reading:.1f} ms")
     print(f"  checking the rules   {max(0.0, total - reading):.1f} ms")
     print(f"  total                {total:.1f} ms (input: {name})")

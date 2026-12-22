@@ -215,7 +215,7 @@ def test_bench_layout(capsys):
     assert lines[1] == "decision latency over 1,200 calls"
     assert re.fullmatch(r"  p50  \d+\.\d\d ms", lines[2])
     assert re.fullmatch(r"  p95  \d+\.\d\d ms", lines[3])
-    assert lines[4] == "worst case, whole pack, one input of 49,999 characters"
+    assert lines[4] == "slowest input tried, whole pack, one input of 49,999 characters"
     assert re.fullmatch(r"  reading the command  \d+\.\d ms", lines[5])
     assert re.fullmatch(r"  checking the rules   \d+\.\d ms", lines[6])
     names = "|".join(name for name, _ in cli._worst_case_inputs(49_999))
