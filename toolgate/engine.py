@@ -474,6 +474,15 @@ def _needs_paths(rule: Rule) -> bool:
     return _has_key(rule, ("path", "path_pattern"))
 
 
+def _by_program(commands: list[Command]) -> dict[str, list[Command]]:
+    """Each distinct command once, under its program. No key reads the text or the depth."""
+    distinct = {(c.program, c.args, c.writes, c.overwrites, c.reads): c for c in commands}
+    grouped: dict[str, list[Command]] = {}
+    for command in distinct.values():
+        grouped.setdefault(command.program, []).append(command)
+    return grouped
+
+
 def _found(pattern: str, texts) -> bool:
     regex = _compile(pattern)
     return any(regex.search(text) for text in texts)
@@ -537,14 +546,20 @@ def _rule_matches(
     command: str | None,
     segments: list[str],
     paths: list[str],
-    commands: list[Command] | None,
+    commands: dict[str, list[Command]] | None,
 ) -> bool:
     """True if the rule fires. One matching set is enough; a set needs all its keys."""
     for m in _sets(rule.match):
         if _is_command_set(m):
             # No command field means no match. A command that was not parsed
             # is None here and raises, so it never passes as a quiet rule.
-            if command is not None and any(_command_holds(m, c) for c in commands):
+            if command is None:
+                continue
+            if "programs" in m:  # look only at the programs the set names
+                groups = [commands.get(name, ()) for name in m["programs"]]
+            else:
+                groups = commands.values()
+            if any(_command_holds(m, c) for group in groups for c in group):
                 return True
         elif any(key in m for key in FILE_KEYS):
             named = "tool" not in m or _compile(m["tool"], re.IGNORECASE).search(tool)
@@ -588,7 +603,7 @@ def decide(call: dict, rules: list[Rule], state: Any = None) -> Decision:
     active = [r for r in rules if "*" in r.tools or tool in r.tools]
 
     segments: list[str] = []
-    commands: list[Command] | None = None
+    commands: dict[str, list[Command]] | None = None
     too_deep = []  # tests for the rules whose text is nested too deep to prepare
     if norm_command is not None and any(_needs_segments(r) for r in active):
         try:
@@ -599,7 +614,7 @@ def decide(call: dict, rules: list[Rule], state: Any = None) -> Decision:
             failed.append((_needs_segments, exc))
     if norm_command is not None and any(_needs_commands(r) for r in active):
         try:
-            commands = parse_commands(norm_command)
+            commands = _by_program(parse_commands(norm_command))
         except NestedTooDeep:
             too_deep.append(_needs_commands)
         except Exception as exc:  # charged below to each rule that needed the commands

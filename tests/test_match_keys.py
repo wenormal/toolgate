@@ -232,7 +232,7 @@ def test_command_set_that_raises(tmp_path, monkeypatch, capsys, broken, action, 
 
     monkeypatch.setattr(engine, broken, fail)
     rules = one(tmp_path, {"programs": ["rm"]}, action=action)
-    assert decide(bash("ls"), rules).decision == decision
+    assert decide(bash("rm x"), rules).decision == decision
     err = capsys.readouterr().err
     assert err.count("\n") == 1 and "rule r failed (RuntimeError)" in err
 
@@ -241,3 +241,11 @@ def test_broken_rule_built_by_hand_fails_closed():
     match = {"any": [5, {"programs": ["rm"]}]}
     rule = Rule(id="hand", tools=("*",), match=match, action="block", message="", cite=None)
     assert decide(bash("ls"), [rule]).decision == "block"
+
+
+def test_equal_commands_are_matched_once_and_only_under_their_program(tmp_path, monkeypatch):
+    seen = []
+    real = engine._command_holds
+    monkeypatch.setattr(engine, "_command_holds", lambda m, c: seen.append(c.program) or real(m, c))
+    decide(bash("ls; ls; ls > a; rm x; rm x"), one(tmp_path, {"programs": ["ls"], "args": ["x"]}))
+    assert seen == ["ls", "ls"]
