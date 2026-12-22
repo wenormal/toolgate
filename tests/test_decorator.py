@@ -117,3 +117,21 @@ def test_a_path_object_counts_as_its_text():
     with pytest.raises(Blocked) as info:
         shell(command=Path("rm"))
     assert info.value.rule_id == "never-delete"
+
+
+def test_a_default_value_is_checked():
+    @guard(GATE)
+    def shell(cmd="rm -rf x"):
+        return "ran"
+
+    with pytest.raises(Blocked):
+        shell()
+
+
+def test_warns_when_values_can_arrive_without_a_name(capsys):
+    @guard(GATE)
+    def run(command="ls", *rest):
+        return "ran"
+
+    assert "takes *rest" in capsys.readouterr().err
+    assert run() == "ran"

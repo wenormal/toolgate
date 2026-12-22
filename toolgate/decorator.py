@@ -25,17 +25,28 @@ def guard(rules):
         # the name of **kwargs, whose entries are fields of the call too
         rest = next((n for n, k in kinds.items() if k is inspect.Parameter.VAR_KEYWORD), None)
         named = (n for n, k in kinds.items() if k is not inspect.Parameter.VAR_POSITIONAL)
+        spread = next((n for n, k in kinds.items() if k is inspect.Parameter.VAR_POSITIONAL), None)
         if rest is None and not any(name in FIELDS for name in named):
             print(
                 f"toolgate: warning: {func.__name__} has no parameter named "
                 f"{', '.join(FIELDS[:-1])} or {FIELDS[-1]}, so no rule can check it",
                 file=sys.stderr,
             )
+        elif spread is not None:
+            print(
+                f"toolgate: warning: {func.__name__} takes *{spread}, and values given that way "
+                "have no name, so no rule can check them",
+                file=sys.stderr,
+            )
 
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
             try:
-                tool_input = dict(signature.bind(*args, **kwargs).arguments)
+                bound = signature.bind(*args, **kwargs)
+                bound.apply_defaults()  # a default value reaches the function too
+                tool_input = dict(bound.arguments)
+                if spread in tool_input and not tool_input[spread]:
+                    del tool_input[spread]
                 if rest in tool_input:
                     extra = tool_input.pop(rest)
                     tool_input = {**extra, **tool_input}
