@@ -11,6 +11,11 @@ rules:
           args: ['^-delete$']
         - tool: '(?:delete|remove)'
           path: '.'
+        # git clean with force, and rsync told to delete at the far end
+        - programs: [git]
+          args: ['^clean$', '^(?:--force$|-[a-eg-z]*f)']
+        - programs: [rsync]
+          args: ['^--delete']
     action: block
     message: Deleting files is blocked. Move the file to the trash folder instead.
     cite: docs/rules.md#never-delete
@@ -36,6 +41,12 @@ rules:
           last_arg: '^(?!/dev/)'
         - programs: [dd]
           args: ['^if=/dev/null$', '^of=(?!/dev/)']
+        - programs: [tee]
+          reads: '^/dev/null$'
+        - programs: [ln]
+          args: ['^/dev/null$', '^-[a-z]*f']
+        - tool: '(?:truncate|clear_file|empty_file)'
+          path: '.'
     action: block
     message: Emptying a file is blocked. Write a new file or edit in place instead.
     cite: docs/rules.md#never-truncate
@@ -44,20 +55,30 @@ rules:
     tools: ["*"]
     match:
       any:
+        # two name lists: dot files, then keys and secret stores. Example env
+        # files and .pub keys match neither; a "key=words with spaces" is no file
         - programs: [cat, tac, less, more, head, tail, bat, nl, sed, awk, cut,
                      sort, uniq, diff, cmp, strings, xxd, od, hexdump, base64,
-                     openssl, source, ".", cp, mv, scp, rsync, curl, wget, vim,
-                     vi, nano, view, tee, jq, yq, gpg, open, code]
-          # a secret name at the start of the word or after / = @ < : (not .pub keys
-          # or the example env files)
-          args: ['(?=[.ci])(?:(?<![^/=@<:])(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|\.netrc)|(?<=[\w*-])\.(?:pem|key|p12|pfx))$']
+                     openssl, source, ".", cp, mv, ln, scp, rsync, curl, wget,
+                     vim, vi, nano, view, tee, jq, yq, gpg, open, code, perl]
+          args: ['^(?![\w-]*=[^ ]* )(?:.*[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc|\.git-credentials)$']
+        - programs: [cat, tac, less, more, head, tail, bat, nl, sed, awk, cut,
+                     sort, uniq, diff, cmp, strings, xxd, od, hexdump, base64,
+                     openssl, source, ".", cp, mv, ln, scp, rsync, curl, wget,
+                     vim, vi, nano, view, tee, jq, yq, gpg, open, code, perl]
+          args: ['^(?![\w-]*=[^ ]* )(?:(?:.*[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.*[\w*-]\.(?:pem|key|p12|pfx))$']
         # for a search the first word is the pattern, so only the last is a file
         - programs: [grep, egrep, fgrep, rg, ag]
-          last_arg: '(?=[.ci])(?:(?<![^/=@<:])(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|\.netrc)|(?<=[\w*-])\.(?:pem|key|p12|pfx))$'
+          last_arg: '^(?![\w-]*=[^ ]* )(?:.*[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc|\.git-credentials)$'
+        - programs: [grep, egrep, fgrep, rg, ag]
+          last_arg: '^(?![\w-]*=[^ ]* )(?:(?:.*[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.*[\w*-]\.(?:pem|key|p12|pfx))$'
         # "< file" hands the file to any program
-        - reads: '(?=[.ci])(?:(?<![^/=@<:])(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|\.netrc)|(?<=[\w*-])\.(?:pem|key|p12|pfx))$'
+        - reads: '^(?![\w-]*=[^ ]* )(?:.*[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc|\.git-credentials)$'
+        - reads: '^(?![\w-]*=[^ ]* )(?:(?:.*[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.*[\w*-]\.(?:pem|key|p12|pfx))$'
         - tool: '(?:read|open|view|cat|get|load)'
-          path: '(?=[.ci])(?:(?<![^/=@<:])(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|\.netrc)|(?<=[\w*-])\.(?:pem|key|p12|pfx))$'
+          path: '^(?![\w-]*=[^ ]* )(?:.*[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc|\.git-credentials)$'
+        - tool: '(?:read|open|view|cat|get|load)'
+          path: '^(?![\w-]*=[^ ]* )(?:(?:.*[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.*[\w*-]\.(?:pem|key|p12|pfx))$'
     action: block
     message: Reading files that hold secrets is blocked. Use a placeholder instead.
     cite: docs/rules.md#no-secret-file-read
@@ -68,19 +89,19 @@ rules:
       any:
         # archive, copy and search programs that take a whole folder
         - programs: [tar, zip, unzip, 7z, 7za, rsync, scp, cp, ditto, pax, cpio,
-                     gzip, bzip2, rg, ag, ack, find, tree]
-          args: ['(?:^|[/=:])(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)(?:/\*?)?$']
-        - programs: [grep, egrep, fgrep]
+                     gzip, bzip2, rg, ag, ack, find, tree, ln]
+          args: ['(?:^|[/=:])(?:\.(?:ssh|aws|gnupg|kube|docker)|\.config/gcloud|etc/ssl/private|run/secrets)(?:/\*?)?$']
+        - programs: [grep, egrep, fgrep, diff]
           args: ['^(?:--recursive$|-[^-rR]*[rR])',
-                 '(?:^|[/=:])(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)(?:/\*?)?$']
+                 '(?:^|[/=:])(?:\.(?:ssh|aws|gnupg|kube|docker)|\.config/gcloud|etc/ssl/private|run/secrets)(?:/\*?)?$']
         # for ls only the capital R goes down into folders
         - programs: [ls]
           args: ['^-[^-R]*R',
-                 '(?:^|[/=:])(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)(?:/\*?)?$']
+                 '(?:^|[/=:])(?:\.(?:ssh|aws|gnupg|kube|docker)|\.config/gcloud|etc/ssl/private|run/secrets)(?:/\*?)?$']
         - programs: [cat, tac, less, more, head, tail, bat]
-          args: ['(?:^|/)(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)/\*$']
+          args: ['(?:^|/)(?:\.(?:ssh|aws|gnupg|kube|docker)|\.config/gcloud|etc/ssl/private|run/secrets)/\*$']
         - tool: '(?:search|list|grep|glob|find|ls$)'
-          path: '(?:^|/)(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)(?:/\*?)?$'
+          path: '(?:^|/)(?:\.(?:ssh|aws|gnupg|kube|docker)|\.config/gcloud|etc/ssl/private|run/secrets)(?:/\*?)?$'
     action: block
     message: Reading a whole folder that holds secrets is blocked. Name the files you need.
     cite: docs/rules.md#no-secret-folder-read
@@ -99,7 +120,7 @@ rules:
           args: ['^-[^-R]*R',
                  '^(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/]+)/?|/)$']
         - tool: '(?:search|grep|glob|find)'
-          path: '^(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/]+)/?|/)$'
+          path: '^(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/]+)(?:/\*\*.*)?|/)$'
     action: block
     message: Scanning the whole home folder is blocked. Search inside the project folder instead.
     cite: docs/rules.md#no-home-wide-scan
@@ -118,6 +139,9 @@ rules:
           args: ['^of=(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:[^=]*/)?\.git/)']
         - tool: '(?:write|edit|create|patch|append|move|copy)'
           path: '^/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:^|/)\.git/'
+        # a download saved with -o or -O
+        - programs: [curl, wget]
+          args: ['(?:^| )(?:-[a-zA-Z]*[oO] ?|--output(?:-document)?[= ])/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)/']
     action: block
     message: Writing to a protected folder is blocked. Write inside the project folder instead.
     cite: docs/rules.md#no-protected-write

