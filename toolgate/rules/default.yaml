@@ -1,9 +1,16 @@
 # Default rule pack. Each rule names the document section that explains it.
+# A rule fires if any one of its sets matches. A set needs all its keys.
 rules:
   - id: never-delete
     tools: ["*"]
     match:
-      command_pattern: '(?:^(?:[A-Za-z_]\w{0,30}=\S*\s+)?(?:(?:sudo|doas|command|exec|nohup|time|env|builtin|xargs)\s+(?:-\S+\s+)?(?:[A-Za-z_]\w{0,30}=\S*\s+)?)?(?:(?:sudo|doas|command|exec|nohup|time|env|builtin|xargs)\s+(?:-\S+\s+)?(?:[A-Za-z_]\w{0,30}=\S*\s+)?)?(?:["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:rm|rmdir|unlink|shred)["'']?(?=\s|$)|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?find\s(?:.*\s)?-(?:delete|exec(?:dir)?\s+/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:rm|rmdir|unlink|shred)(?:\s|$)))|^(?:sudo\s+)?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:(?:ba|z|da|k)?sh|eval)\s+(?:-\w+\s+)?(?:-\w*c\s+)?.*(?:["''`;&|(]\s*(?:sudo\s+)?)(?:["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:rm|rmdir|unlink|shred)["'']?(?=\s|$)|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?find\s(?:[^;&|"''`]*\s)?-(?:delete|exec(?:dir)?\s+/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:rm|rmdir|unlink|shred)(?:\s|$))))'
+      any:
+        - programs: [rm, rmdir, unlink, shred]
+        # find deletes by itself with -delete; "find -exec rm" is the set above
+        - programs: [find]
+          args: ['^-delete$']
+        - tool: '(?:delete|remove)'
+          path: '.'
     action: block
     message: Deleting files is blocked. Move the file to the trash folder instead.
     cite: docs/rules.md#never-delete
@@ -11,7 +18,24 @@ rules:
   - id: never-truncate
     tools: ["*"]
     match:
-      command_pattern: '(?:^(?:[A-Za-z_]\w{0,30}=\S*\s+)?(?:(?:sudo|doas|command|exec|nohup|time|env|builtin|xargs)\s+(?:-\S+\s+)?(?:[A-Za-z_]\w{0,30}=\S*\s+)?)?(?:(?:sudo|doas|command|exec|nohup|time|env|builtin|xargs)\s+(?:-\S+\s+)?(?:[A-Za-z_]\w{0,30}=\S*\s+)?)?(?:\d?>(?!>)\s*(?!/dev/null)[^\s&]|(?::|true|echo\s+-n|printf\s+["'']{2}|cat\s+/dev/null)\s*\d?>(?!>)|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:truncate)["'']?(?=\s|$)(?:.*\s)?(?:-s\s*|--size(?:=|\s+))0+(?=\s|$)|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:cp)["'']?(?=\s|$)(?:.*\s)?/dev/null\s+\S)|^(?:sudo\s+)?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:(?:ba|z|da|k)?sh|eval)\s+(?:-\w+\s+)?(?:-\w*c\s+)?.*(?:["''`;&|(]\s*(?:sudo\s+)?)(?:\d?>(?!>)\s*(?!/dev/null)[^\s&]|(?::|true|echo\s+-n|printf\s+["'']{2}|cat\s+/dev/null)\s*\d?>(?!>)|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:truncate)["'']?(?=\s|$)(?:[^;&|"''`]*\s)?(?:-s\s*|--size(?:=|\s+))0+(?=\s|$)|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:cp)["'']?(?=\s|$)(?:[^;&|"''`]*\s)?/dev/null\s+\S))'
+      any:
+        # no command, ":" or "true" before the redirect leaves the file empty
+        - programs: ['', ':', 'true']
+          overwrites: '^(?!/dev/(?:null|stdout|stderr|tty)$)'
+        # echo or printf with nothing, or only an empty string, to print
+        - programs: [echo, printf]
+          last_arg: '^$'
+          overwrites: '^(?!/dev/(?:null|stdout|stderr|tty)$)'
+        - programs: [cat]
+          args: ['^/dev/null$']
+          overwrites: '^(?!/dev/(?:null|stdout|stderr|tty)$)'
+        - programs: [truncate]
+          args: ['(?:^| )(?:-[a-z]*s ?|--size[= ])0+[KMG]?(?: |$)']
+        - programs: [cp]
+          args: ['^/dev/null$']
+          last_arg: '^(?!/dev/)'
+        - programs: [dd]
+          args: ['^if=/dev/null$', '^of=(?!/dev/)']
     action: block
     message: Emptying a file is blocked. Write a new file or edit in place instead.
     cite: docs/rules.md#never-truncate
@@ -19,7 +43,21 @@ rules:
   - id: no-secret-file-read
     tools: ["*"]
     match:
-      command_pattern: '(?:^(?:[A-Za-z_]\w{0,30}=\S*\s+)?(?:(?:sudo|doas|command|exec|nohup|time|env|builtin|xargs)\s+(?:-\S+\s+)?(?:[A-Za-z_]\w{0,30}=\S*\s+)?)?(?:(?:sudo|doas|command|exec|nohup|time|env|builtin|xargs)\s+(?:-\S+\s+)?(?:[A-Za-z_]\w{0,30}=\S*\s+)?)?["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:cat|tac|less|more|head|tail|bat|nl|grep|egrep|fgrep|rg|ag|sed|awk|cut|sort|uniq|diff|cmp|strings|xxd|od|hexdump|base64|openssl|source|cp|mv|scp|rsync|curl|wget|vim|vi|nano|view|tee|jq|yq|gpg|open|code|\.)["'']?(?=\s|$)(?:.*["''\s=@<:/])?(?:\.env(?:\.(?!example|sample|template|dist)\w+)?|id_(?:rsa|dsa|ecdsa|ed25519)|[^\s/"'']*\.(?:pem|key|p12|pfx)|credentials(?:\.json)?|\.netrc)(?=$|[\s"'';&|)])|^(?:sudo\s+)?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:(?:ba|z|da|k)?sh|eval)\s+(?:-\w+\s+)?(?:-\w*c\s+)?.*(?:["''`;&|(]\s*(?:sudo\s+)?)["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:cat|tac|less|more|head|tail|bat|nl|grep|egrep|fgrep|rg|ag|sed|awk|cut|sort|uniq|diff|cmp|strings|xxd|od|hexdump|base64|openssl|source|cp|mv|scp|rsync|curl|wget|vim|vi|nano|view|tee|jq|yq|gpg|open|code|\.)["'']?(?=\s|$)(?:[^;&|"''`]*["''\s=@<:/])?(?:\.env(?:\.(?!example|sample|template|dist)\w+)?|id_(?:rsa|dsa|ecdsa|ed25519)|[^\s/"'']*\.(?:pem|key|p12|pfx)|credentials(?:\.json)?|\.netrc)(?=$|[\s"'';&|)]))'
+      any:
+        - programs: [cat, tac, less, more, head, tail, bat, nl, sed, awk, cut,
+                     sort, uniq, diff, cmp, strings, xxd, od, hexdump, base64,
+                     openssl, source, ".", cp, mv, scp, rsync, curl, wget, vim,
+                     vi, nano, view, tee, jq, yq, gpg, open, code]
+          # a secret name at the start of the word or after / = @ < : (not .pub keys
+          # or the example env files)
+          args: ['(?=[.ci])(?:(?<![^/=@<:])(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|\.netrc)|(?<=[\w*-])\.(?:pem|key|p12|pfx))$']
+        # for a search the first word is the pattern, so only the last is a file
+        - programs: [grep, egrep, fgrep, rg, ag]
+          last_arg: '(?=[.ci])(?:(?<![^/=@<:])(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|\.netrc)|(?<=[\w*-])\.(?:pem|key|p12|pfx))$'
+        # "< file" hands the file to any program
+        - reads: '(?=[.ci])(?:(?<![^/=@<:])(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|\.netrc)|(?<=[\w*-])\.(?:pem|key|p12|pfx))$'
+        - tool: '(?:read|open|view|cat|get|load)'
+          path: '(?=[.ci])(?:(?<![^/=@<:])(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|\.netrc)|(?<=[\w*-])\.(?:pem|key|p12|pfx))$'
     action: block
     message: Reading files that hold secrets is blocked. Use a placeholder instead.
     cite: docs/rules.md#no-secret-file-read
@@ -27,7 +65,22 @@ rules:
   - id: no-secret-folder-read
     tools: ["*"]
     match:
-      command_pattern: '(?:^(?:[A-Za-z_]\w{0,30}=\S*\s+)?(?:(?:sudo|doas|command|exec|nohup|time|env|builtin|xargs)\s+(?:-\S+\s+)?(?:[A-Za-z_]\w{0,30}=\S*\s+)?)?(?:(?:sudo|doas|command|exec|nohup|time|env|builtin|xargs)\s+(?:-\S+\s+)?(?:[A-Za-z_]\w{0,30}=\S*\s+)?)?(?:["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:tar|zip|unzip|7z|7za|rsync|scp|cp|ditto|pax|cpio|gzip|bzip2)["'']?(?=\s|$)(?:.*["''\s=/:])?(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)(?:/\*?)?(?=$|[\s"'';&|)])|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:rg|ag|ack|find|tree)["'']?(?=\s|$)(?:.*["''\s=/])?(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)(?:/\*?)?(?=$|[\s"'';&|)])|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:grep|egrep|fgrep|ls|du|cat|head|tail)["'']?(?=\s|$)(?=.*\s(?:-\w*[rR]|--recursive)(?:\s|\w))(?:.*["''\s=/])?(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)(?:/\*?)?(?=$|[\s"'';&|)])|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:cat|head|tail|less|more|bat|tac)["'']?(?=\s|$)(?:.*["''\s=/])?\.(?:ssh|aws|gnupg)/\*)|^(?:sudo\s+)?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:(?:ba|z|da|k)?sh|eval)\s+(?:-\w+\s+)?(?:-\w*c\s+)?.*(?:["''`;&|(]\s*(?:sudo\s+)?)(?:["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:tar|zip|unzip|7z|7za|rsync|scp|cp|ditto|pax|cpio|gzip|bzip2)["'']?(?=\s|$)(?:[^;&|"''`]*["''\s=/:])?(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)(?:/\*?)?(?=$|[\s"'';&|)])|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:rg|ag|ack|find|tree)["'']?(?=\s|$)(?:[^;&|"''`]*["''\s=/])?(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)(?:/\*?)?(?=$|[\s"'';&|)])|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:grep|egrep|fgrep|ls|du|cat|head|tail)["'']?(?=\s|$)(?=[^;&|"''`]*\s(?:-\w*[rR]|--recursive)(?:\s|\w))(?:[^;&|"''`]*["''\s=/])?(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)(?:/\*?)?(?=$|[\s"'';&|)])|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:cat|head|tail|less|more|bat|tac)["'']?(?=\s|$)(?:[^;&|"''`]*["''\s=/])?\.(?:ssh|aws|gnupg)/\*))'
+      any:
+        # archive, copy and search programs that take a whole folder
+        - programs: [tar, zip, unzip, 7z, 7za, rsync, scp, cp, ditto, pax, cpio,
+                     gzip, bzip2, rg, ag, ack, find, tree]
+          args: ['(?:^|[/=:])(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)(?:/\*?)?$']
+        - programs: [grep, egrep, fgrep]
+          args: ['^(?:--recursive$|-[^-rR]*[rR])',
+                 '(?:^|[/=:])(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)(?:/\*?)?$']
+        # for ls only the capital R goes down into folders
+        - programs: [ls]
+          args: ['^-[^-R]*R',
+                 '(?:^|[/=:])(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)(?:/\*?)?$']
+        - programs: [cat, tac, less, more, head, tail, bat]
+          args: ['(?:^|/)(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)/\*$']
+        - tool: '(?:search|list|grep|glob|find|ls$)'
+          path: '(?:^|/)(?:\.(?:ssh|aws|gnupg)|\.config/gcloud)(?:/\*?)?$'
     action: block
     message: Reading a whole folder that holds secrets is blocked. Name the files you need.
     cite: docs/rules.md#no-secret-folder-read
@@ -35,7 +88,18 @@ rules:
   - id: no-home-wide-scan
     tools: ["*"]
     match:
-      command_pattern: '(?:^(?:[A-Za-z_]\w{0,30}=\S*\s+)?(?:(?:sudo|doas|command|exec|nohup|time|env|builtin|xargs)\s+(?:-\S+\s+)?(?:[A-Za-z_]\w{0,30}=\S*\s+)?)?(?:(?:sudo|doas|command|exec|nohup|time|env|builtin|xargs)\s+(?:-\S+\s+)?(?:[A-Za-z_]\w{0,30}=\S*\s+)?)?(?:["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:find|du|tar|rsync|rg|ag|tree|ncdu|zip)["'']?(?=\s|$)(?:.*["''\s=])?(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/\s"'']+)/?|/)(?=$|[\s"'';&|)])|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:grep|egrep|fgrep)["'']?(?=\s|$)(?=.*\s(?:-\w*[rR]|--recursive)(?:\s|\w))(?:.*["''\s=])?(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/\s"'']+)/?|/)(?=$|[\s"'';&|)])|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:ls)["'']?(?=\s|$)(?=.*\s-\w*R)(?:.*["''\s=])?(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/\s"'']+)/?|/)(?=$|[\s"'';&|)]))|^(?:sudo\s+)?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:(?:ba|z|da|k)?sh|eval)\s+(?:-\w+\s+)?(?:-\w*c\s+)?.*(?:["''`;&|(]\s*(?:sudo\s+)?)(?:["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:find|du|tar|rsync|rg|ag|tree|ncdu|zip)["'']?(?=\s|$)(?:[^;&|"''`]*["''\s=])?(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/\s"'']+)/?|/)(?=$|[\s"'';&|)])|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:grep|egrep|fgrep)["'']?(?=\s|$)(?=[^;&|"''`]*\s(?:-\w*[rR]|--recursive)(?:\s|\w))(?:[^;&|"''`]*["''\s=])?(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/\s"'']+)/?|/)(?=$|[\s"'';&|)])|["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:ls)["'']?(?=\s|$)(?=[^;&|"''`]*\s-\w*R)(?:[^;&|"''`]*["''\s=])?(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/\s"'']+)/?|/)(?=$|[\s"'';&|)])))'
+      any:
+        # the folder must be all of home, or /; a folder inside home is fine
+        - programs: [find, du, tar, rsync, rg, ag, tree, ncdu, zip]
+          args: ['^(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/]+)/?|/)$']
+        - programs: [grep, egrep, fgrep]
+          args: ['^(?:--recursive$|-[^-rR]*[rR])',
+                 '^(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/]+)/?|/)$']
+        - programs: [ls]
+          args: ['^-[^-R]*R',
+                 '^(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/]+)/?|/)$']
+        - tool: '(?:search|grep|glob|find)'
+          path: '^(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/]+)/?|/)$'
     action: block
     message: Scanning the whole home folder is blocked. Search inside the project folder instead.
     cite: docs/rules.md#no-home-wide-scan
@@ -43,7 +107,17 @@ rules:
   - id: no-protected-write
     tools: ["*"]
     match:
-      command_pattern: '(?:(?:^(?:[A-Za-z_]\w{0,30}=\S*\s+)?(?:(?:sudo|doas|command|exec|nohup|time|env|builtin|xargs)\s+(?:-\S+\s+)?(?:[A-Za-z_]\w{0,30}=\S*\s+)?)?(?:(?:sudo|doas|command|exec|nohup|time|env|builtin|xargs)\s+(?:-\S+\s+)?(?:[A-Za-z_]\w{0,30}=\S*\s+)?)?["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:cp|mv|install|ln|rsync|scp|dd|touch|mkdir|tee|chmod|chown|sed|truncate|patch)["'']?(?=\s|$)(?:.*["''\s=])?(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/\S*)?|/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?\.git/\S*)["'']?\s*$|^(?:sudo\s+)?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:(?:ba|z|da|k)?sh|eval)\s+(?:-\w+\s+)?(?:-\w*c\s+)?.*(?:["''`;&|(]\s*(?:sudo\s+)?)["''\\]?/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:cp|mv|install|ln|rsync|scp|dd|touch|mkdir|tee|chmod|chown|sed|truncate|patch)["'']?(?=\s|$)(?:[^;&|"''`]*["''\s=])?(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/\S*)?|/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?\.git/\S*)["'']?\s*$)|>(?<=[^"'']>)>?\s*["'']?(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/\S*)?|/?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?(?:[\w.~${}-]{1,40}/)?\.git/\S*)["'']?\s*$)'
+      any:
+        # any redirect into a system folder or into .git
+        - writes: '^/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:^|/)\.git/'
+        # the last argument is what these commands change
+        - programs: [cp, mv, install, ln, rsync, scp, touch, mkdir, tee, chmod,
+                     chown, sed, truncate, patch]
+          last_arg: '^/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:^|/)\.git/'
+        - programs: [dd]
+          args: ['^of=(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:[^=]*/)?\.git/)']
+        - tool: '(?:write|edit|create|patch|append|move|copy)'
+          path: '^/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:^|/)\.git/'
     action: block
     message: Writing to a protected folder is blocked. Write inside the project folder instead.
     cite: docs/rules.md#no-protected-write

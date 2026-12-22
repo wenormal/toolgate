@@ -474,7 +474,8 @@ def _command_holds(m: dict, command: Command) -> bool:
                 return False
     if "last_arg" in m:
         plain = [a for a in command.args if not a.startswith("-")]
-        if not _found(m["last_arg"], plain[-1:]):
+        # A command with no plain argument has an empty last argument.
+        if not _found(m["last_arg"], plain[-1:] or [""]):
             return False
     for key in ("reads", "writes", "overwrites"):
         if key in m and not _found(m[key], getattr(command, key)):

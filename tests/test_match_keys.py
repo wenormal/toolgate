@@ -56,6 +56,12 @@ def test_command_keys_fire_and_stay_quiet(tmp_path, match, fire, quiet):
     assert decide(bash(quiet), rules).decision == "allow"
 
 
+def test_last_arg_is_empty_when_there_is_no_plain_argument(tmp_path):
+    rules = one(tmp_path, {"programs": ["echo"], "last_arg": "^$"})
+    assert decide(bash("echo -n"), rules).decision == "block"
+    assert decide(bash("echo -n hi"), rules).decision == "allow"
+
+
 def test_all_keys_hold_on_the_same_command(tmp_path):
     rules = one(tmp_path, {"programs": ["ls"], "args": ["x"]})
     assert decide(bash("ls x"), rules).decision == "block"

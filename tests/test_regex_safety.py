@@ -42,9 +42,12 @@ def _patterns() -> list[tuple[str, str]]:
         except RuleLoadError:
             continue
         for rule in rules:
-            for key, value in rule.match.items():
-                for pat in value if isinstance(value, list) else [value]:
-                    found.append((f"{path.name}:{rule.id}:{key}", pat))
+            for number, match in enumerate(rule.match.get("any", [rule.match]), 1):
+                for key, value in match.items():
+                    if key == "programs":  # names, not patterns
+                        continue
+                    for pat in value if isinstance(value, list) else [value]:
+                        found.append((f"{path.name}:{rule.id}:{number}:{key}", pat))
     return found
 
 
