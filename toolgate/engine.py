@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import sys
@@ -19,7 +20,11 @@ except ImportError:  # Python 3.10
 from .normalize import normalize, split_command
 from .types import INPUT_CAP, OVER_CAP_REASON, Decision, Rule, RuleLoadError
 
-MATCH_KEYS = ("command_pattern", "command_pattern_all", "path_pattern", "command_unless")
+# The keys of a match set. A set takes keys from one of these three groups only.
+COMMAND_KEYS = ("programs", "args", "last_arg", "reads", "writes", "overwrites")
+FILE_KEYS = ("path", "tool")
+OLD_KEYS = ("command_pattern", "command_pattern_all", "path_pattern", "command_unless")
+MATCH_KEYS = COMMAND_KEYS + FILE_KEYS + OLD_KEYS
 ACTIONS = ("block", "warn")
 _RULE_KEYS = ("id", "tools", "match", "action", "message", "cite")
 
@@ -244,12 +249,16 @@ def _find_nested(seq, ic: bool) -> str | None:
     return None
 
 
-def lint_regex(pattern: str) -> str | None:
-    """Return None if the regex compiles and is safe, else a reason string."""
+def lint_regex(pattern: str, ignorecase: bool = False) -> str | None:
+    """Return None if the regex compiles and is safe, else a reason string.
+
+    Set ignorecase for a regex that will be matched with case ignored.
+    """
+    flags = re.IGNORECASE if ignorecase else 0
     try:
-        re.compile(pattern)
-        parsed = _sre_p.parse(pattern)
-    except (re.error, RecursionError, OverflowError) as exc:
+        re.compile(pattern, flags)
+        parsed = _sre_p.parse(pattern, flags)
+    except (re.error, ValueError, RecursionError, OverflowError) as exc:
         return f"regex does not compile: {exc}"
     ic = bool(parsed.state.flags & re.IGNORECASE)
     reason = _find_nested(parsed, ic)
@@ -265,12 +274,74 @@ def lint_regex(pattern: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def _check_pattern(file, rule_id, key, value) -> None:
+# Each pattern is compiled once, when its rule loads, and reused after that.
+_compile = functools.lru_cache(maxsize=None)(re.compile)
+
+
+def _check_pattern(file, rule_id, label, value, ignorecase: bool = False) -> None:
     if not isinstance(value, str):
-        raise RuleLoadError(file, rule_id, f"match key {key} must hold a regex string")
-    reason = lint_regex(value)
+        raise RuleLoadError(file, rule_id, f"{label} must hold a regex string")
+    reason = lint_regex(value, ignorecase)
     if reason:
-        raise RuleLoadError(file, rule_id, f"match key {key}: {reason}")
+        raise RuleLoadError(file, rule_id, f"{label}: {reason}")
+    if ignorecase:
+        _compile(value, re.IGNORECASE)
+    else:
+        _compile(value)
+
+
+def _check_list(file, rule_id, label, value) -> None:
+    if not isinstance(value, list) or not value:
+        raise RuleLoadError(file, rule_id, f"{label} must be a non-empty list")
+
+
+def _check_set(file, rule_id, match: dict, number: int | None = None) -> None:
+    """Check one match set. number is its place inside any, counted from 1."""
+    where = "" if number is None else f"match set {number} of any: "
+    prefix = "match key" if number is None else f"match set {number} of any, key"
+    for key in match:
+        if key == "any":
+            raise RuleLoadError(file, rule_id, f"{prefix} any: cannot sit inside another any")
+        if key not in MATCH_KEYS:
+            raise RuleLoadError(file, rule_id, f"{where}unknown match key {key!r}")
+
+    groups = (COMMAND_KEYS, FILE_KEYS, OLD_KEYS)
+    if sum(any(key in group for key in match) for group in groups) > 1:
+        raise RuleLoadError(
+            file, rule_id, f"{where}match keys {', '.join(match)} mix different kinds of set"
+        )
+    if "tool" in match and "path" not in match:
+        raise RuleLoadError(file, rule_id, f"{prefix} tool needs the key path beside it")
+
+    for key, value in match.items():
+        label = f"{prefix} {key}"
+        if key == "programs":
+            _check_list(file, rule_id, label, value)
+            if not all(isinstance(item, str) for item in value):
+                raise RuleLoadError(file, rule_id, f"{label} must hold program names as strings")
+        elif key in ("args", "command_pattern_all"):
+            _check_list(file, rule_id, label, value)
+            for item in value:
+                _check_pattern(file, rule_id, label, item)
+        else:
+            _check_pattern(file, rule_id, label, value, ignorecase=key == "tool")
+
+
+def _check_match(file, rule_id, match: Any) -> None:
+    if not isinstance(match, dict) or not match:
+        raise RuleLoadError(file, rule_id, "match must be a non-empty mapping")
+    if "any" not in match:
+        _check_set(file, rule_id, match)
+        return
+    if len(match) > 1:
+        raise RuleLoadError(file, rule_id, "match key any must be the only key in match")
+    _check_list(file, rule_id, "match key any", match["any"])
+    for number, item in enumerate(match["any"], 1):
+        if not isinstance(item, dict) or not item:
+            raise RuleLoadError(
+                file, rule_id, f"match set {number} of any, key any: needs a non-empty mapping"
+            )
+        _check_set(file, rule_id, item, number)
 
 
 def _build_rule(file, raw: Any, index: int) -> Rule:
@@ -301,20 +372,7 @@ def _build_rule(file, raw: Any, index: int) -> Rule:
         raise RuleLoadError(file, rid, "tools must be a non-empty list of tool names")
 
     match = raw.get("match")
-    if not isinstance(match, dict) or not match:
-        raise RuleLoadError(file, rid, "match must be a non-empty mapping")
-    for key, value in match.items():
-        if key not in MATCH_KEYS:
-            raise RuleLoadError(file, rid, f"unknown match key {key!r}")
-        if key == "command_pattern_all":
-            if not isinstance(value, list) or not value:
-                raise RuleLoadError(
-                    file, rid, "match key command_pattern_all must be a non-empty list"
-                )
-            for item in value:
-                _check_pattern(file, rid, key, item)
-        else:
-            _check_pattern(file, rid, key, value)
+    _check_match(file, rid, match)
 
     message = raw.get("message", "")
     cite = raw.get("cite")
