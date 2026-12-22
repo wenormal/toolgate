@@ -1,5 +1,7 @@
 # Default rule pack. Each rule names the document section that explains it.
 # A rule fires if any one of its sets matches. A set needs all its keys.
+# skip_values_of hides an option's value: an excluded name or a key handed to
+# a program is not a file that the command reads or changes.
 rules:
   - id: never-delete
     tools: ["*"]
@@ -9,13 +11,22 @@ rules:
         # find deletes by itself with -delete; "find -exec rm" is the set above
         - programs: [find]
           args: ['^-delete$']
-        - tool: '^.{0,99}(?:delete|remove)'
+        # "delete" as a word of its own in a tool name, so not undelete or deleted
+        - tool: '^(?:.{0,99}(?:[_.:/-]|(?-i:(?<=[a-z])(?=D))))?delete(?-i:(?![a-z]))'
           path: '.'
-        # git clean with force, and rsync told to delete at the far end
+        # "remove" only when bare or followed by a file word, so not remove_background
+        - tool: '^(?:.{0,99}(?:[_.:/-]|(?-i:(?<=[a-z])(?=R))))?remove(?:$|[_.-]?(?:file|dir|folder|path))'
+          path: '.'
+        # git clean with force and no dry run; "clean" as a branch name is not it
         - programs: [git]
-          args: ['^clean$', '^(?:--force$|-[a-eg-z]*f)']
+          skip_values_of: [-C, -c, --git-dir, --work-tree, --namespace]
+          first_arg: '^clean$'
+          args: ['^(?:--force$|-[dinqxX]*f)']
+          without: ['^-[dfiqxX]*n', '^--dry-run$']
+        # rsync told to delete at the far end, and no dry run
         - programs: [rsync]
           args: ['^--delete']
+          without: ['^-[a-df-zA-Z]*n', '^--dry-run$']
     action: block
     message: Deleting files is blocked. Move the file to the trash folder instead.
     cite: docs/rules.md#never-delete
@@ -24,16 +35,17 @@ rules:
     tools: ["*"]
     match:
       any:
-        # no command, ":" or "true" before the redirect leaves the file empty
+        # no command, ":" or "true" before the redirect leaves the file empty.
+        # The streams and the /dev/tcp and /dev/udp addresses are not files
         - programs: ['', ':', 'true']
-          overwrites: '^(?!/dev/(?:null|stdout|stderr|tty)$)'
+          overwrites: &file '^(?!/dev/(?:(?:null|stdout|stderr|tty)$|(?:tcp|udp)/))'
         # echo or printf with nothing, or only an empty string, to print
         - programs: [echo, printf]
           last_arg: '^$'
-          overwrites: '^(?!/dev/(?:null|stdout|stderr|tty)$)'
+          overwrites: *file
         - programs: [cat]
           args: ['^/dev/null$']
-          overwrites: '^(?!/dev/(?:null|stdout|stderr|tty)$)'
+          overwrites: *file
         - programs: [truncate]
           args_text: ['^(?:.{0,999} )?(?:-[a-z]*s ?|--size[= ])0+[KMG]?(?: |$)']
         - programs: [cp]
@@ -55,35 +67,92 @@ rules:
     tools: ["*"]
     match:
       any:
-        # two name lists: dot files, then keys and secret stores. Example env
-        # files and .pub keys match neither; a "key=words with spaces" is no file
-        - programs: [cat, tac, less, more, head, tail, bat, nl, sed, awk, cut,
-                     sort, uniq, diff, cmp, strings, xxd, od, hexdump, base64,
-                     openssl, source, ".", curl, wget,
-                     vim, vi, nano, view, jq, yq, gpg, open, code, perl]
-          args: ['^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc)$']
-        - programs: [cat, tac, less, more, head, tail, bat, nl, sed, awk, cut,
-                     sort, uniq, diff, cmp, strings, xxd, od, hexdump, base64,
-                     openssl, source, ".", curl, wget,
-                     vim, vi, nano, view, jq, yq, gpg, open, code, perl]
-          args: ['^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))$']
+        # two name lists: &dot for dot files, &key for keys and secret stores.
+        # Example env files and .pub keys match neither; a "key=words with
+        # spaces" is no file
+        - programs: &readers [cat, tac, less, more, head, tail, bat, nl, cut, sort,
+                              uniq, diff, cmp, strings, xxd, od, hexdump, base64,
+                              source, ".", vim, vi, nano, view, gpg, open, code]
+          args: [&dot '^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?\.(?:env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|netrc|pgpass|pypirc|git-credentials)$']
+        - programs: *readers
+          args: [&key '^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))$']
+        # the first word is a script or filter, so only the words after it are files
+        - programs: &scripts [sed, awk, perl, jq, yq]
+          files: *dot
+        - programs: *scripts
+          files: *key
+        # for a search the first word is the pattern
+        - programs: &searches [grep, egrep, fgrep, rg]
+          skip_values_of: &search_values [-e, --regexp, -A, -B, -C, -m, -g, --glob,
+                                          -t, --type, --exclude, --exclude-dir, --include]
+          files: *dot
+        - programs: *searches
+          skip_values_of: *search_values
+          files: *key
+        # ag reads -g and -t another way than rg, so it has its own short list
+        - programs: [ag]
+          skip_values_of: [-A, -B, -C, -m]
+          files: *dot
+        - programs: [ag]
+          skip_values_of: [-A, -B, -C, -m]
+          files: *key
+        # a key that is written, or handed over to be used, is not read out
+        - programs: [openssl]
+          skip_values_of: &openssl_values [-out, -keyout, -key, -cert, -inkey, -CAkey, -CAfile]
+          args: [*dot]
+        - programs: [openssl]
+          skip_values_of: *openssl_values
+          args: [*key]
+        - programs: [curl]
+          skip_values_of: &curl_values [--cacert, --capath, --cert, --key, -E, -o, --output]
+          args: [*dot]
+        - programs: [curl]
+          skip_values_of: *curl_values
+          args: [*key]
+        - programs: [wget]
+          skip_values_of: &wget_values [--ca-certificate, --certificate, --private-key,
+                                        -O, --output-document]
+          args: [*dot]
+        - programs: [wget]
+          skip_values_of: *wget_values
+          args: [*key]
+        # packing a file reads it; a name that is left out is not read
+        - programs: &packers [tar, gzip, bzip2, xz, 7z, 7za]
+          skip_values_of: [--exclude]
+          args: [*dot]
+        - programs: *packers
+          skip_values_of: [--exclude]
+          args: [*key]
+        - programs: [zip]
+          skip_values_of: [-x, --exclude]
+          args: [*dot]
+        - programs: [zip]
+          skip_values_of: [-x, --exclude]
+          args: [*key]
         # copies and moves read what comes before the last argument, not the target
-        - programs: [cp, mv, ln, scp, rsync]
-          sources: '^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc)$'
-        - programs: [cp, mv, ln, scp, rsync]
-          sources: '^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))$'
-        # for a search the first word is the pattern, so only the last is a file
-        - programs: [grep, egrep, fgrep, rg, ag]
-          last_arg: '^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc)$'
-        - programs: [grep, egrep, fgrep, rg, ag]
-          last_arg: '^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))$'
+        - programs: &copies [cp, mv, ln]
+          sources: *dot
+        - programs: *copies
+          sources: *key
+        - programs: [scp]
+          skip_values_of: [-i, -F, -o]
+          sources: *dot
+        - programs: [scp]
+          skip_values_of: [-i, -F, -o]
+          sources: *key
+        - programs: [rsync]
+          skip_values_of: [-e, --rsh, --exclude]
+          sources: *dot
+        - programs: [rsync]
+          skip_values_of: [-e, --rsh, --exclude]
+          sources: *key
         # "< file" hands the file to any program
-        - reads: '^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc)$'
-        - reads: '^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))$'
-        - tool: '^.{0,99}(?:read|open|view|cat|get|load)'
-          path: '^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc)$'
-        - tool: '^.{0,99}(?:read|open|view|cat|get|load)'
-          path: '^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))$'
+        - reads: *dot
+        - reads: *key
+        - tool: &reading '^.{0,99}(?:read|open|view|cat|get|load)'
+          path: *dot
+        - tool: *reading
+          path: *key
     action: block
     message: Reading files that hold secrets is blocked. Use a placeholder instead.
     cite: docs/rules.md#no-secret-file-read
@@ -92,17 +161,40 @@ rules:
     tools: ["*"]
     match:
       any:
-        # archive, copy and search programs that take a whole folder
-        - programs: [tar, zip, unzip, 7z, 7za, rsync, scp, cp, ditto, pax, cpio,
-                     gzip, bzip2, rg, ag, ack, find, tree, ln]
-          args: ['^(?:.{0,999}[/=:])?(?:\.(?:ssh|aws|gnupg|kube|docker)|\.config/gcloud|etc/ssl/private|run/secrets)(?:/\*?)?$']
-        - programs: [grep, egrep, fgrep, diff]
-          args: ['^(?:--recursive$|-[^-rR]*[rR])',
-                 '^(?:.{0,999}[/=:])?(?:\.(?:ssh|aws|gnupg|kube|docker)|\.config/gcloud|etc/ssl/private|run/secrets)(?:/\*?)?$']
+        # archive and copy programs that take a whole folder
+        - programs: [tar, unzip, 7z, 7za, rsync, scp, cp, ditto, pax, cpio, gzip,
+                     bzip2, ln]
+          skip_values_of: [--exclude]
+          args: [&folder '^(?:.{0,999}[/=:])?(?:\.(?:ssh|aws|gnupg|kube|docker)|\.config/gcloud|etc/ssl/private|run/secrets)(?:/\*?)?$']
+        - programs: [zip]
+          skip_values_of: [-x, --exclude]
+          args: [*folder]
+        # a folder that find is told to match or prune by name is not searched
+        - programs: [find]
+          skip_values_of: [-name, -iname, -path, -ipath, -wholename, -iwholename]
+          args: [*folder]
+        - programs: [tree]
+          skip_values_of: [-I]
+          args: [*folder]
+        # for a search the first word is the pattern
+        - programs: [rg]
+          skip_values_of: [-e, --regexp, -A, -B, -C, -m, -g, --glob, -t, --type]
+          files: *folder
+        - programs: [ag, ack]
+          skip_values_of: [-A, -B, -C, -m]
+          files: *folder
+        - programs: [rg]
+          args: ['^--files$', *folder]
+        - programs: [grep, egrep, fgrep]
+          skip_values_of: [-e, --regexp, -A, -B, -C, -m, --exclude, --exclude-dir, --include]
+          args: ['^(?:--recursive$|-[^-rR]*[rR])']
+          files: *folder
+        - programs: [diff]
+          skip_values_of: [-x, --exclude]
+          args: ['^(?:--recursive$|-[^-rR]*[rR])', *folder]
         # for ls only the capital R goes down into folders
         - programs: [ls]
-          args: ['^-[^-R]*R',
-                 '^(?:.{0,999}[/=:])?(?:\.(?:ssh|aws|gnupg|kube|docker)|\.config/gcloud|etc/ssl/private|run/secrets)(?:/\*?)?$']
+          args: ['^(?:--recursive$|-[^-R]*R)', *folder]
         - programs: [cat, tac, less, more, head, tail, bat]
           args: ['^(?:.{0,999}/)?(?:\.(?:ssh|aws|gnupg|kube|docker)|\.config/gcloud|etc/ssl/private|run/secrets)/\*$']
         - tool: '^.{0,99}(?:search|list|grep|glob|find|ls$)'
@@ -115,17 +207,42 @@ rules:
     tools: ["*"]
     match:
       any:
-        # the folder must be all of home, or /; a folder inside home is fine
-        - programs: [find, du, tar, rsync, rg, ag, tree, ncdu, zip]
-          args: ['^(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/]+)/?|/)$']
+        # the folder must be all of home, the folder that holds the home folders,
+        # or /; a folder inside home is fine
+        - programs: [find]
+          skip_values_of: [-name, -iname, -path, -ipath, -wholename, -iwholename]
+          args: [&home '^(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)(?:/[^/]+)?)(?:/\*?)?|/\*?)$']
+        - programs: [du, rsync, tree, ncdu, zip]
+          skip_values_of: [--exclude]
+          args: [*home]
+        # tar that packs, not unpacks. -C only moves there, so it needs "." too
+        - programs: [tar]
+          skip_values_of: [--exclude, -C, --directory]
+          args: [*home]
+          without: &unpacks ['^-[a-zA-Z]*x', '^x[vzjJapkmfPO]*$', '^--(?:extract|get)$']
+        - programs: [tar]
+          args: [*home, '^(?:-[a-zA-Z]*C|--directory)$', &all '^(?:\.(?:/\*?)?|\*)$']
+          without: *unpacks
+        - programs: [tar]
+          args: ['^--directory=(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)(?:/[^/]+)?)/?$', *all]
+          without: *unpacks
+        # for a search the first word is the pattern, unless rg only lists files
+        - programs: [rg]
+          skip_values_of: [-e, --regexp, -A, -B, -C, -m, -g, --glob, -t, --type]
+          files: *home
+        - programs: [ag]
+          skip_values_of: [-A, -B, -C, -m]
+          files: *home
+        - programs: [rg]
+          args: ['^--files$', *home]
         - programs: [grep, egrep, fgrep]
-          args: ['^(?:--recursive$|-[^-rR]*[rR])',
-                 '^(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/]+)/?|/)$']
+          skip_values_of: [-e, --regexp, -A, -B, -C, -m, --exclude, --exclude-dir, --include]
+          args: ['^(?:--recursive$|-[^-rR]*[rR])']
+          files: *home
         - programs: [ls]
-          args: ['^-[^-R]*R',
-                 '^(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/]+)/?|/)$']
+          args: ['^(?:--recursive$|-[^-R]*R)', *home]
         - tool: '^.{0,99}(?:search|grep|glob|find)'
-          path: '^(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)/[^/]+)(?:/\*\*.*)?|/)$'
+          path: '^(?:(?:~|\$HOME|\$\{HOME\}|/(?:home|Users)(?:/[^/]+)?)(?:/\*\*.*)?|/)$'
     action: block
     message: Scanning the whole home folder is blocked. Search inside the project folder instead.
     cite: docs/rules.md#no-home-wide-scan
@@ -135,22 +252,35 @@ rules:
     match:
       any:
         # any redirect into a system folder or into .git
-        - writes: '^(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:.{0,999}/)?\.git/)'
-        # the last argument is what these commands change
-        - programs: [cp, mv, install, ln, rsync, scp, touch, mkdir, tee, chmod,
-                     chown, truncate, patch]
-          last_arg: '^(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:.{0,999}/)?\.git/)'
+        - writes: &system '^(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:.{0,999}/)?\.git/)'
+        # what a copy writes: the -t folder, else the last argument
+        - programs: [cp, mv, install, ln]
+          target: *system
+        # for these the last argument is what changes (-t means something else)
+        - programs: [rsync, scp, truncate, patch]
+          last_arg: *system
+        # these change every file they name
+        - programs: [touch]
+          skip_values_of: [-r, --reference]
+          args: [*system]
+        - programs: [mkdir, tee, chmod, chown]
+          skip_values_of: [--reference]
+          args: [*system]
         # sed changes a file only when told to work in place
         - programs: [sed]
           args: ['^(?:-[nErsuz]*[iI]|--in-place(?:=|$))']
-          last_arg: '^(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:.{0,999}/)?\.git/)'
+          last_arg: *system
         - programs: [dd]
           args: ['^of=(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:[^=]*/)?\.git/)']
         - tool: '^.{0,99}(?:write|edit|create|patch|append|move|copy)'
-          path: '^(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:.{0,999}/)?\.git/)'
-        # a download saved with -o or -O
+          path: *system
+        # a download saved with -o or -O, or into a folder
         - programs: [curl, wget]
           args_text: ['^(?:.{0,999} )?(?:-[a-zA-Z]*[oO] ?|--output(?:-document)?[= ])/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)/']
+        - programs: [curl]
+          args_text: ['^(?:.{0,999} )?--output-dir[= ]/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/| |$)']
+        - programs: [wget]
+          args_text: ['^(?:.{0,999} )?(?:-[a-zA-Z]*P ?|--directory-prefix[= ])/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/| |$)']
     action: block
     message: Writing to a protected folder is blocked. Write inside the project folder instead.
     cite: docs/rules.md#no-protected-write
