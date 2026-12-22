@@ -36,16 +36,18 @@ This is one short rule, as it reads in the pack without its git and rsync sets:
 | `args_text` | command | every pattern is found in all the arguments joined by spaces |
 | `first_arg` | command | the pattern is found in the first argument not starting with `-` |
 | `files` | command | the pattern is found in an argument not starting with `-` after the first one, for programs that take a pattern or script first; in any of them when the pattern is given as `-eKEY`, `--regexp=KEY`, `--expression=KEY`, `-fFILE` or `--file=FILE`, or in a `-e` or `-f` option that `skip_values_of` hides (for `jq` and `yq` only the long forms count) |
-| `target` | command | the pattern is found in what a copy or move writes: the value of `-t` or `--target-directory` when given, else the last argument not starting with `-` |
-| `without` | command | no pattern is found in any argument; needs another key that can match |
-| `skip_values_of` | command | not a test: the word after a named option, and the text after `=` of `--option=value`, are hidden from `args`, `args_text`, `first_arg`, `files`, `sources`, `target` and `last_arg`; needs another key that can match |
-| `sources` | command | the pattern is found in an argument a copy or move reads: each one not starting with `-` except the last, or every one of them when `-t` or `--target-directory` is given |
+| `target` | command | the pattern is found in what a copy or move writes: the folder given with `--target-directory` or `-t` when there is one, else the last plain argument. `-t` counts only for `cp`, `mv`, `ln` and `install`; in a cluster, the letters after one that takes a value (`S`, and for `install` also `o`, `g`, `m`) are that value |
+| `without` | command | no pattern is found in any argument before `--`, leaving out the values that `skip_values_of` hides; needs another key that can match |
+| `skip_values_of` | command | not a test: the word after a named option, and the text after `=` of `--option=value`, are hidden from `args`, `args_text`, `first_arg`, `files`, `sources`, `target`, `last_arg` and `without`; it stops at `--`; needs another key that can match |
+| `sources` | command | the pattern is found in an argument a copy or move reads: each plain one except the last, or every plain one when the target folder is named by an option, as for `target` |
 | `last_arg` | command | the pattern is found in the last argument not starting with `-`, or in empty text if there is none |
 | `reads` | command | the pattern is found in a `<` target |
 | `writes` | command | the pattern is found in a `>` or `>>` target |
 | `overwrites` | command | the pattern is found in a `>` target; `>>` does not count |
 | `path` | file tool | the pattern is found in a path field, after folding |
 | `tool` | file tool | the pattern is found in the tool name, ignoring case; needs `path` |
+
+Options end at `--`. A plain argument is one that does not start with `-` before it, or any word after it.
 
 All command keys in a set must hold on the same command. Patterns are Python regular expressions. The loader refuses a pattern with a nested repeat, and `tests/test_regex_safety.py` times each one on long input. The shipped patterns are 200 characters at most.
 
@@ -72,10 +74,9 @@ Known wrong blocks:
 - `echo > file` counts as emptying. It leaves only a line break.
 - A public certificate that ends in `.pem` counts as a secret: `openssl x509 -in cert.pem -text`, `cp cert.pem backup/`, `curl -O https://example.com/root.pem`.
 - A secret name that a command only writes or edits still counts: `sed -i 's/a/b/' .env`, `sort -o out.key in.txt`.
-- Option values are skipped only when the option is written on its own or as `--name=value`. In `curl -sSLo server.key https://example.com/` the name counts as read.
+- Option values are skipped only when the option is written on its own or as `--name=value`. In `curl -sSLo server.key https://example.com/` the name counts as read. In a cluster such as `git clean -fde -n` the `-n` is still read as a dry run.
 - Only the one word after an option is skipped: the second name in `zip -r a.zip . -x .env '*.key'` counts.
 - A word that is not a file can look like one: the filter in `yq eval '.a.key' f.yaml`, or the value in `jq --arg name id.key '.x' f.json`.
-- With `rsync` and `scp`, `-t` is read as naming the target, as for `cp`, so the file they write counts as read: `rsync -t .env.example .env`.
 - Depth limits are not read: `find $HOME -maxdepth 1` and `tree -L 1 $HOME` count as scans.
 - `rsync` with the home folder as the destination, as in `rsync -a dist/ $HOME/`, counts as a scan.
 - `rm --help` counts as a delete, and so does a tool such as `delete_from_list` when it has a path field.

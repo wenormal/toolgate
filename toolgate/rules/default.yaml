@@ -19,12 +19,13 @@ rules:
           path: '.'
         # git clean with force and no dry run; "clean" as a branch name is not it
         - programs: [git]
-          skip_values_of: [-C, -c, --git-dir, --work-tree, --namespace]
+          skip_values_of: [-C, -c, --git-dir, --work-tree, --namespace, -e, --exclude]
           first_arg: '^clean$'
           args: ['^(?:--force$|-[dinqxX]*f)']
           without: ['^-[dfiqxX]*n', '^--dry-run$']
         # rsync told to delete at the far end, and no dry run
         - programs: [rsync]
+          skip_values_of: [-e, --rsh, --exclude]
           args: ['^--delete']
           without: ['^-[a-df-zA-Z]*n', '^--dry-run$']
     action: block

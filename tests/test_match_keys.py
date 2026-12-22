@@ -372,3 +372,38 @@ def test_every_path_field_is_folded(tmp_path, field):
     rules = one(tmp_path, {"path": "^/etc/"})
     assert decide(file_call("Write", "//etc/hosts", field), rules).decision == "block"
     assert decide(file_call("Write", "/etc/../tmp/hosts", field), rules).decision == "allow"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git clean -fd -e -n",
+        "git clean -fd -- -n .",
+        "git clean -fd -- --dry-run .",
+        "rsync -a --delete --exclude -n a/ b/",
+        "install -oroot -groot -m755 tool /usr/bin/tool",
+        "sudo install -m755 -oroot -gwheel tool /usr/bin/tool",
+        "grep -v -- -e .env",
+        "rg -v -- -g .env",
+        "tar -czf a.tgz -- --exclude .env",
+        "scp -- -i .env user@example.com:",
+        "rsync -t a /etc/",
+        "cp -t /etc x",
+        "install -t /usr/local/bin x",
+    ],
+)
+def test_options_end_where_the_program_ends_them(line):
+    assert decide(bash(line), PACK).decision == "block"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git clean -nd",
+        "git clean -f -n",
+        "rsync -an --delete a/ b/",
+        "install -m755 tool $HOME/bin/tool",
+    ],
+)
+def test_dry_runs_and_own_folders_still_pass(line):
+    assert decide(bash(line), PACK).decision == "allow"

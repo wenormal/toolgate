@@ -541,22 +541,38 @@ def _joined(words: tuple[str, ...]) -> tuple[str, ...]:
     return (text,) if folded == text else (text, folded)
 
 
+# The programs for which -t names the target folder, each with its letters that take a
+# value: in a cluster, whatever follows one of them is that value.
+_TARGET_PROGRAMS = {"cp": "S", "mv": "S", "ln": "S", "install": "ogmS"}
 # -t, alone or in a cluster such as -vt, or --target-directory, with or without its value.
-_TARGET_FIRST = re.compile(r"-[a-zA-Z]*t|--target-directory(?:=|$)")
 _TARGET_OPTION = re.compile(r"-[a-su-zA-Z]*t|--target-directory(?:=|$)")  # stops at the first t
 # The option that hands a search or script program its pattern.
 _PATTERN_OPTION = re.compile(r"-[a-zA-Z]*?[ef]|--(?:regexp|expression|file)(?:=|$)")
+
+
+def _options_end(words) -> int:
+    """Where the options stop: the place of "--", or past the last word."""
+    return words.index("--") if "--" in words else len(words)
+
+
+def _plain(words) -> list[str]:
+    """The words that are not options. Every word after "--" is one."""
+    end = _options_end(words)
+    return [w for w in words[:end] if not w.startswith("-")] + list(words[end + 1 :])
 
 
 def _kept(args: tuple[str, ...], options: list[str]) -> list:
     """The arguments, with None in place of each value of the named options."""
     kept: list = []
     value = False
-    for word in args:
+    for index, word in enumerate(args):
         if value:
             kept.append(None)
             value = False
             continue
+        if word == "--":
+            kept += args[index:]
+            break
         if word in options:
             value = True
         elif word.startswith("--"):
@@ -567,20 +583,30 @@ def _kept(args: tuple[str, ...], options: list[str]) -> list:
     return kept
 
 
-def _sources(args: tuple[str, ...]) -> list[str]:
+def _target_option(program: str, word: str):
+    """The match of the option that names the target folder, or None."""
+    values = _TARGET_PROGRAMS.get(program)
+    option = None if values is None else _TARGET_OPTION.match(word)
+    if option and not option[0].startswith("--") and any(c in values for c in option[0][1:-1]):
+        return None
+    return option
+
+
+def _sources(program: str, words: tuple[str, ...]) -> list[str]:
     """What a copy or move reads: the plain arguments before the last one, or all
     of them when the target folder is named by an option."""
-    plain = [a for a in args if not a.startswith("-")]
-    return plain if any(map(_TARGET_FIRST.match, args)) else plain[:-1]
+    plain = _plain(words)
+    options = words[: _options_end(words)]
+    return plain if any(_target_option(program, w) for w in options) else plain[:-1]
 
 
-def _targets(kept) -> list[str]:
+def _targets(program: str, kept) -> list[str]:
     """What a copy or move writes: the folder named by an option, else the last
     plain argument. kept holds None where a value is not to be looked at."""
     found: list = []
     named = False
-    for index, word in enumerate(kept):
-        if word is None or not (option := _TARGET_OPTION.match(word)):
+    for index, word in enumerate(kept[: _options_end(kept)]):
+        if word is None or not (option := _target_option(program, word)):
             continue
         named = True
         if word[option.end() :]:
@@ -588,15 +614,15 @@ def _targets(kept) -> list[str]:
         elif not word.endswith("="):
             found += kept[index + 1 : index + 2]
     if not named:
-        found = [w for w in kept if w is not None and not w.startswith("-")][-1:]
+        found = _plain([w for w in kept if w is not None])[-1:]
     return [w for w in found if w is not None]
 
 
 def _files(program: str, words: tuple[str, ...], skipped) -> list[str]:
     """The plain arguments that name files, for a program whose first plain word is
     a pattern or script. When an option holds the pattern, they all name files."""
-    plain = [a for a in words if not a.startswith("-")]
-    for word in words:
+    plain = _plain(words)
+    for word in words[: _options_end(words)]:
         option = _PATTERN_OPTION.match(word)
         if not option or (program in ("jq", "yq") and not word.startswith("--")):
             continue  # for jq and yq, -e and -f do not take the filter this way
@@ -610,29 +636,31 @@ def _command_holds(m: dict, command: Command) -> bool:
     if "programs" in m and command.program not in m["programs"]:
         return False
     args = command.args
-    if "without" in m and any(_found(p, _spellings(args)) for p in m["without"]):
-        return False
     skipped = m.get("skip_values_of", ())
     kept = _kept(args, skipped) if skipped else args
     words = tuple(w for w in kept if w is not None) if skipped else args
+    if "without" in m:
+        options = words[: _options_end(words)]
+        if any(_found(p, _spellings(options)) for p in m["without"]):
+            return False
     if "args" in m and not all(_found(p, _spellings(words)) for p in m["args"]):
         return False
     if "args_text" in m and not all(_found(p, _joined(words)) for p in m["args_text"]):
         return False
     if "first_arg" in m:
-        first = next((a for a in words if not a.startswith("-")), None)
+        first = next(iter(_plain(words)), None)
         if first is None or not _found(m["first_arg"], _spellings((first,))):
             return False
     if "files" in m:
         files = _files(command.program, words, skipped)
         if not _found(m["files"], _spellings(tuple(files))):
             return False
-    if "target" in m and not _found(m["target"], _spellings(tuple(_targets(kept)))):
+    if "target" in m and not _found(m["target"], _spellings(tuple(_targets(command.program, kept)))):
         return False
-    if "sources" in m and not _found(m["sources"], _spellings(tuple(_sources(words)))):
+    if "sources" in m and not _found(m["sources"], _spellings(tuple(_sources(command.program, words)))):
         return False
     if "last_arg" in m:
-        plain = [a for a in words if not a.startswith("-")]
+        plain = _plain(words)
         # A command with no plain argument has an empty last argument.
         if not _found(m["last_arg"], _spellings(tuple(plain[-1:])) or ("",)):
             return False
