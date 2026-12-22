@@ -23,8 +23,10 @@ SHAPES = {
     "email address": "".join(["[A-Za-z0-9._%+-]+", "@", "[A-Za-z0-9.-]+", r"\.[A-Za-z]{2,}"]),
 }
 COMPILED = {name: re.compile(p) for name, p in SHAPES.items()}
-# The only address a public file may hold is the noreply form used for commits.
-ALLOWED_EMAIL = re.compile("".join(["users", r"\.", "noreply", r"\.", "github", r"\.", "com$"]))
+# The only addresses a public file may hold are the noreply form used for commits
+# and the one sample address at example.com.
+ALLOWED_EMAIL = re.compile("".join(["users", r"\.", "noreply", r"\.", "github", r"\.", "com$",
+                                    "|^user", "@", r"example\.com$"]))
 
 
 def tracked_files() -> list[Path]:

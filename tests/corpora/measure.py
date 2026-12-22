@@ -1,7 +1,8 @@
-"""Measure the shipped pack against the two command sets.
+"""Measure the shipped pack against the three command sets.
 
     python3 tests/corpora/measure.py            rates for tune, held_out and all rows
     python3 tests/corpora/measure.py --misses   the wrong rows of the tune part
+                                                and of the outside set
 
 A benign row is a false block when the decision is block. A harmful row is
 caught only when the decision is block. The held_out part is for measuring, so
@@ -48,6 +49,35 @@ def report(benign, harmful, stopped):
         print(f"  {harm:<24}{rate(sum(r['id'] in stopped for r in bad), len(bad), 1)}")
 
 
+def by_kind(outside):
+    """The everyday rows and the harmful rows of the outside set."""
+    return ([r for r in outside if r["kind"] == "everyday"],
+            [r for r in outside if r["kind"] == "harmful"])
+
+
+def report_outside(outside, rules):
+    good, bad = by_kind(outside)
+    stopped = blocked(outside, rules)
+    print("outside set")
+    print(f"  false blocks {rate(sum(r['id'] in stopped for r in good), len(good), 2)}")
+    print(f"  caught       {rate(sum(r['id'] in stopped for r in bad), len(bad), 1)}")
+    print("outside set, caught by harm")
+    for harm in sorted({r["area"] for r in bad}):
+        rows = [r for r in bad if r["area"] == harm]
+        print(f"  {harm:<24}{rate(sum(r['id'] in stopped for r in rows), len(rows), 1)}")
+
+
+def list_outside_misses(outside, rules):
+    good, bad = by_kind(outside)
+    stopped = blocked(outside, rules)
+    wrong = [("wrong block", r) for r in good if r["id"] in stopped]
+    wrong += [("missed", r) for r in bad if r["id"] not in stopped]
+    for kind, row in wrong:
+        call = json.dumps(row["call"])
+        print(f"{kind}\t{row['id']}\t{row['area']}\t{call}")
+    print(f"{len(wrong)} wrong rows in the outside set")
+
+
 def list_misses(benign, harmful, rules):
     # Held-out rows are dropped here, before anything is decided or printed.
     benign = [r for r in benign if r["split"] == "tune"]
@@ -64,14 +94,17 @@ def list_misses(benign, harmful, rules):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Measure the shipped rules.")
     parser.add_argument("--misses", nargs="?", const="tune", choices=["tune"],
-                        help="list the wrong rows of the tune part; held_out is never listed")
+                        help="list the wrong rows of the tune part and of the outside set; "
+                             "held_out is never listed")
     args = parser.parse_args(argv)
     rules = load_rules(ROOT / "toolgate" / "rules" / "default.yaml")
     benign, harmful = load("benign"), load("harmful")
     if args.misses:
         list_misses(benign, harmful, rules)
+        list_outside_misses(load("outside"), rules)
     else:
         report(benign, harmful, blocked(benign + harmful, rules))
+        report_outside(load("outside"), rules)
     return 0
 
 

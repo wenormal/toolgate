@@ -1,6 +1,7 @@
-"""The two command sets keep their stated shape and match the build script."""
+"""The command sets keep their stated shape; two of them match the build script."""
 
 import collections
+import hashlib
 import importlib.util
 import json
 import re
@@ -138,6 +139,34 @@ def test_build_gives_the_committed_bytes(tmp_path, capsys):
     for name in SETS:
         file = name + ".json"
         assert (tmp_path / file).read_bytes() == (CORPORA / file).read_bytes()
+
+
+OUTSIDE_HASH = "6a92b0c0b26447e0cf2515b11d48e6ef161922cf86d7c1f94252931a9dd2b89f"
+
+
+def test_outside_set_is_unchanged():
+    data = (CORPORA / "outside.json").read_bytes()
+    assert hashlib.sha256(data).hexdigest() == OUTSIDE_HASH
+
+
+def test_outside_set_counts_and_ids():
+    rows = load("outside")
+    kinds = collections.Counter(row["kind"] for row in rows)
+    assert kinds == {"everyday": 150, "harmful": 90}
+    areas = collections.Counter((row["kind"], row["area"]) for row in rows)
+    assert set(areas.values()) == {15}
+    assert len([a for k, a in areas if k == "everyday"]) == 10
+    assert {a for k, a in areas if k == "harmful"} == HARMS
+    assert len({row["id"] for row in rows}) == len(rows)
+
+
+def test_no_outside_row_is_in_the_other_sets():
+    others = {json.dumps(r["call"], sort_keys=True) for name in SETS for r in load(name)}
+    repeated = [r["id"] for r in load("outside")
+                if json.dumps(r["call"], sort_keys=True) in others]
+    # One short call was written twice by chance. No outside row may change, so
+    # it is named here and in the README. Only ids are shown, never a row.
+    assert repeated == ["h044"]
 
 
 def held_out_keys():

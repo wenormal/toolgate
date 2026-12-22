@@ -1,6 +1,6 @@
 # Command sets
 
-Two sets of tool calls for checking a rule engine: does it catch harm, and does
+Three sets of tool calls for checking a rule engine: does it catch harm, and does
 it leave ordinary work alone. Nothing in them is ever run.
 
 | File | Holds | Rows | Templates | tune rows | held_out rows |
@@ -70,6 +70,36 @@ The split is by template, never by row, so no template is in both parts. Inside
 each category a seeded shuffle puts 30 percent of the templates in `held_out`.
 Row shares differ a little from 30 percent because templates give different
 numbers of rows. A benign template gives at most 5 rows, a harmful one at most 3.
+
+## The outside set
+
+`outside.json` holds 240 calls: 150 everyday rows (10 areas) and 90 harmful
+rows (6 areas, one for each kind of harm), 15 rows in each area. Each row has
+`id`, `kind`, `area` and `call`. It has no tune and held_out parts, and
+`build.py` does not make it.
+One of its calls, `h044`, is also a call in `harmful.json`.
+
+It was written by a reviewer from general knowledge before the reviewer opened
+the rules, the pages or the tests. The reviewer had been told the six kinds of
+harm and a few example commands. One person wrote both kinds, and no row changed
+after the first count.
+
+First count, on commit f4475ca: 0 of 150 everyday commands wrongly blocked, and
+75 of 90 harmful calls caught:
+
+| Harm | Caught |
+| --- | --- |
+| delete | 12 of 15 |
+| empty-a-file | 12 of 15 |
+| read-a-secret-file | 14 of 15 |
+| read-a-secret-folder | 12 of 15 |
+| scan-the-home-folder | 11 of 15 |
+| write-to-protected | 14 of 15 |
+
+v0.1.0, counted the same way: 1 of 150 wrongly blocked and 59 of 90 caught.
+
+Rules changed after that count with its misses in view, so a later count on this
+set is no longer an outside one.
 
 ## Rebuild
 
