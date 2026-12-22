@@ -70,3 +70,11 @@ Written for this repository from templates on 2026-12-21. Not taken from real
 sessions, and it holds no user data. The same project wrote the rules and the
 sets, so the rates show how the rules behave on these sets and are not a field
 result.
+
+Later the same day, after the rules were written, the files changed from one row
+per line to one JSON list, and a folder name in 4 rows changed from one common
+word to another, because the release check took it for a private path. No rate
+changed.
+
+Whoever wrote the rules had seen the list of target names in build.py, so
+held_out tests new wording, not new ideas.
