@@ -451,11 +451,27 @@ def _is_command_set(match: dict) -> bool:
     return any(key in match for key in COMMAND_KEYS)
 
 
-def _needs_commands(rule: Rule) -> bool:
+def _has_key(rule: Rule, keys: tuple[str, ...]) -> bool:
     try:
-        return any(_is_command_set(m) for m in _sets(rule.match))
+        return any(key in m for m in _sets(rule.match) for key in keys)
     except Exception:  # a broken rule raises again when matched, and is handled there
         return False
+
+
+def _needs_commands(rule: Rule) -> bool:
+    return _has_key(rule, COMMAND_KEYS)
+
+
+def _needs_segments(rule: Rule) -> bool:
+    return _has_key(rule, ("command_pattern", "command_pattern_all"))
+
+
+def _needs_command_text(rule: Rule) -> bool:
+    return _needs_commands(rule) or _needs_segments(rule)
+
+
+def _needs_paths(rule: Rule) -> bool:
+    return _has_key(rule, ("path", "path_pattern"))
 
 
 def _found(pattern: str, texts) -> bool:
@@ -551,38 +567,59 @@ def decide(call: dict, rules: list[Rule], state: Any = None) -> Decision:
     if any(len(v) > INPUT_CAP for v in values):
         return _over_cap(rules)
 
-    norm_command = normalize(command) if command is not None else None
-    norm_paths = [os.path.normpath(normalize(v)) for v in raw_paths.values() if v]
+    # What could not be prepared, as (which rules needed it, what went wrong).
+    failed: list[tuple] = []
+    norm_command: str | None = None
+    norm_paths: list[str] = []
+    try:
+        norm_command = normalize(command) if command is not None else None
+    except Exception as exc:
+        failed.append((_needs_command_text, exc))
+    try:
+        norm_paths = [os.path.normpath(normalize(v)) for v in raw_paths.values() if v]
+    except Exception as exc:
+        failed.append((_needs_paths, exc))
     # NFKC can expand text, so the cap is checked again after folding.
     if (norm_command is not None and len(norm_command) > INPUT_CAP) or any(
         len(p) > INPUT_CAP for p in norm_paths
     ):
         return _over_cap(rules)
 
-    segments = split_command(norm_command) if norm_command is not None else []
     active = [r for r in rules if "*" in r.tools or tool in r.tools]
 
+    segments: list[str] = []
     commands: list[Command] | None = None
-    parse_error: Exception | None = None
+    too_deep = []  # tests for the rules whose text is nested too deep to prepare
+    if norm_command is not None and any(_needs_segments(r) for r in active):
+        try:
+            segments = split_command(norm_command)
+        except NestedTooDeep:
+            too_deep.append(_needs_segments)
+        except Exception as exc:  # charged below to each rule that needed the segments
+            failed.append((_needs_segments, exc))
     if norm_command is not None and any(_needs_commands(r) for r in active):
         try:
             commands = parse_commands(norm_command)
         except NestedTooDeep:
-            unchecked = [r for r in active if _needs_commands(r)]
-            skipped = sum(1 for r in unchecked if r.action == "warn")
-            if skipped:
-                _log(f"toolgate: warning: input nested too deep; skipped {skipped} warn rule(s)")
-            if any(r.action == "block" for r in unchecked):
-                return Decision("block", "input-nesting", "nested too deep to check", None)
-            active = [r for r in active if not _needs_commands(r)]
+            too_deep.append(_needs_commands)
         except Exception as exc:  # charged below to each rule that needed the commands
-            parse_error = exc
+            failed.append((_needs_commands, exc))
+
+    if too_deep:
+        unchecked = [r for r in active if any(needs(r) for needs in too_deep)]
+        skipped = sum(1 for r in unchecked if r.action == "warn")
+        if skipped:
+            _log(f"toolgate: warning: input nested too deep; skipped {skipped} warn rule(s)")
+        if any(r.action == "block" for r in unchecked):
+            return Decision("block", "input-nesting", "nested too deep to check", None)
+        active = [r for r in active if not any(needs(r) for needs in too_deep)]
 
     first_warn: Decision | None = None
     for rule in active:
         try:
-            if parse_error is not None and _needs_commands(rule):
-                raise parse_error
+            for needs, error in failed:
+                if needs(rule):
+                    raise error
             fired = _rule_matches(rule, tool, norm_command, segments, norm_paths, commands)
         except Exception as exc:  # a broken rule must not read as allow
             kind = type(exc).__name__

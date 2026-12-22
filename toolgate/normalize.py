@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import unicodedata
 
+from .shell import NestedTooDeep
+
+MAX_DEPTH = 4  # levels of substitution, the same limit as the parser
+
 
 def normalize(text: str) -> str:
     """Fold lookalike characters (NFKC), then drop zero-width and other format characters."""
@@ -45,14 +49,17 @@ def split_command(text: str) -> list[str]:
     Splits on ; && || | & and newlines, and lifts the bodies of $(...) and
     backtick groups out as their own segments. A separator inside single or
     double quotes is plain text and does not split. Segments are stripped and
-    empty ones are dropped.
+    empty ones are dropped. Raises NestedTooDeep past the parser's limit: a
+    substitution one past it is read only if it holds no other one.
     """
     out: list[str] = []
-    _split_into(text, out)
+    _split_into(text, out, 0)
     return [seg for seg in out if seg]
 
 
-def _split_into(text: str, out: list[str]) -> None:
+def _split_into(text: str, out: list[str], depth: int) -> None:
+    if depth > MAX_DEPTH + 1:  # checked before this level is scanned
+        raise NestedTooDeep(f"commands nested more than {MAX_DEPTH} deep")
     buf: list[str] = []
 
     def flush() -> None:
@@ -77,14 +84,14 @@ def _split_into(text: str, out: list[str]) -> None:
         # Outside quotes or inside double quotes: substitutions still run.
         if ch == "$" and text[i + 1 : i + 2] == "(":
             end = _closing_paren(text, i + 2)
-            _split_into(text[i + 2 : end], out)
+            _split_into(text[i + 2 : end], out, depth + 1)
             buf.append(" ")
             i = end + 1
             continue
         if ch == "`":
             end = text.find("`", i + 1)
             end = n if end == -1 else end
-            _split_into(text[i + 1 : end], out)
+            _split_into(text[i + 1 : end], out, depth + 1)
             buf.append(" ")
             i = end + 1
             continue

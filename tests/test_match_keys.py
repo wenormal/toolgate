@@ -193,7 +193,7 @@ def test_nesting_skips_warn_rules_and_still_runs_the_others(tmp_path, capsys):
         write_rules(
             tmp_path,
             entry({"programs": ["echo"]}, "warn", rule_id="warned"),
-            entry({"command_pattern": "rm"}, rule_id="text"),
+            entry({"path": "x"}, rule_id="file"),
             entry({"programs": ["rm"]}, rule_id="other-tool", tools=("Other",)),
         )
     )
@@ -201,7 +201,8 @@ def test_nesting_skips_warn_rules_and_still_runs_the_others(tmp_path, capsys):
     assert capsys.readouterr().err == (
         "toolgate: warning: input nested too deep; skipped 1 warn rule(s)\n"
     )
-    assert decide(bash(DEEP + "; rm x"), rules).rule_id == "text"
+    call = {"tool": "Bash", "input": {"command": DEEP, "path": "x"}}
+    assert decide(call, rules).rule_id == "file"
 
 
 def test_nesting_exits_2_on_the_command_line(tmp_path, monkeypatch, capsys):
