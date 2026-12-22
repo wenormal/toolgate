@@ -13,7 +13,9 @@ from importlib import resources
 from pathlib import Path
 
 from . import __version__
-from .engine import decide, load_rules
+from .engine import _compile, _sets, decide, load_rules
+from .normalize import normalize
+from .shell import NestedTooDeep, parse_commands
 from .types import INPUT_CAP, RuleLoadError
 
 BENCH_LIMIT_MS = 5.0
@@ -212,32 +214,89 @@ _BENCH_CALLS = [
     {"tool": "read_file", "input": {"path": "$HOME/project/README.md"}},
     {"tool": "read_file", "input": {"file_path": "$HOME/.ssh/config"}},
     {"tool": "write_file", "input": {"path": "src/app.py", "content": "print(1)"}},
+    {"tool": "shell", "input": {"command": 'git log --oneline | grep "fix the parser"'}},
+    {"tool": "shell", "input": {"command": "bash -c 'cd src && make test'"}},
 ]
 
 
-def _worst_case_payloads(size: int) -> list[str]:
+def _worst_case_inputs(size: int) -> list[tuple[str, str]]:
+    """Named long inputs that are hard on the reader or on a pattern."""
+
     def fill(unit: str) -> str:
         return (unit * (size // len(unit) + 1))[:size]
 
+    short = "".join(f"a{n} b;" for n in range(size // 5))[:size]
     return [
-        fill("a"),
-        fill(" "),
-        fill("rm -rf "),
-        fill("echo a; "),
-        fill("$HOME/"),
-        fill("$HOME/ "),
-        fill("a" * 40 + " "),
+        ("many short commands", short),
+        ("many pipes", fill("a|")),
+        ("many backticks", fill("`a` ")),
+        ("open parentheses", fill("(")),
+        ("one long word", fill("a")),
+        ("many home paths", fill("$HOME/ ")),
+        ("deep nesting", fill("$(")),
     ]
 
 
-def _time_ms(call: dict, rules: list, repeats: int = 1) -> float:
+def _best_ms(work, repeats: int = 1) -> float:
     best = None
     for _ in range(repeats):
         start = time.perf_counter()
-        decide(call, rules)
+        work()
         elapsed = (time.perf_counter() - start) * 1000.0
         best = elapsed if best is None else min(best, elapsed)
     return best
+
+
+def _read(text: str) -> None:
+    """What the engine does to read a command before it checks any rule."""
+    try:
+        parse_commands(normalize(text))
+    except NestedTooDeep:
+        pass  # refusing to read further is the answer, and it has been timed
+
+
+def _worst_decision(rules: list, inputs: list) -> tuple[float, float, str]:
+    """(total ms, reading ms, input name) for the slowest input to the whole pack."""
+    tool = next((t for r in rules for t in r.tools if t != "*"), "shell")
+    timed = []
+    for name, text in inputs:
+        call = {"tool": tool, "input": {"command": text}}
+        timed.append((_best_ms(lambda: decide(call, rules), repeats=3), name, text))
+    total, name, text = max(timed, key=lambda item: item[0])
+    return total, _best_ms(lambda: _read(text), repeats=3), name
+
+
+def _patterns(rule) -> list:
+    """Every pattern of one rule, compiled the way the engine compiles it."""
+    found = []
+    for match in _sets(rule.match):
+        for key, value in match.items():
+            if key == "programs":  # names, not patterns
+                continue
+            flags = re.IGNORECASE if key == "tool" else 0
+            for pattern in value if isinstance(value, list) else [value]:
+                found.append(_compile(pattern, flags))
+    return found
+
+
+def _slowest_per_rule(rules: list, inputs: list) -> list[tuple[str, float]]:
+    """For each rule, the time of its slowest pattern on its own."""
+    # Each input as a command text, as one argument and as a path.
+    texts = list(dict.fromkeys(
+        shaped
+        for _, text in inputs
+        for shaped in (text, text.replace(" ", "_"), text.replace(" ", "/"))
+    ))
+    worst = []
+    for rule in rules:
+        times = [
+            _best_ms(lambda: regex.search(text), repeats=3)
+            for regex in _patterns(rule)
+            for text in texts
+        ]
+        if times:
+            worst.append((rule.id, max(times)))
+    return worst
 
 
 def _percentile(sorted_values: list, q: float) -> float:
@@ -256,34 +315,28 @@ def _cmd_bench(args) -> int:
     times = []
     for i in range(args.calls):
         call = _BENCH_CALLS[i % len(_BENCH_CALLS)]
-        times.append(_time_ms(call, rules))
+        times.append(_best_ms(lambda: decide(call, rules)))
     times.sort()
 
     size = INPUT_CAP - 1
-    payloads = _worst_case_payloads(size)
-    worst = []
-    for rule in rules:
-        tool = rule.tools[0] if rule.tools[0] != "*" else "shell"
-        slowest = 0.0
-        for payload in payloads:
-            for field in ("command", "path"):
-                call = {"tool": tool, "input": {field: payload}}
-                slowest = max(slowest, _time_ms(call, [rule], repeats=3))
-        worst.append((rule.id, slowest))
+    inputs = _worst_case_inputs(size)
+    total, reading, name = _worst_decision(rules, inputs)
+    worst = _slowest_per_rule(rules, inputs)
 
     print(f"toolgate bench {__version__}")
     print(f"decision latency over {args.calls:,} calls")
     print(f"  p50  {_percentile(times, 0.50):.2f} ms")
     print(f"  p95  {_percentile(times, 0.95):.2f} ms")
-    print(f"worst case per rule, input of {size:,} characters")
-    width = max((len(rid) for rid, _ in worst), default=0) + 2
-    for rid, ms in worst:
-        print(f"  {rid:<{width}}{ms:.1f} ms")
+    print(f"worst case, whole pack, one input of {size:,} characters")
+    print(f"  reading the command  {reading:.1f} ms")
+    print(f"  checking the rules   {max(0.0, total - reading):.1f} ms")
+    print(f"  total                {total:.1f} ms (input: {name})")
     if worst:
         rid, ms = max(worst, key=lambda item: item[1])
-        print(f"slowest rule: {rid} {ms:.1f} ms (limit {BENCH_LIMIT_MS:g} ms)")
+        print(f"slowest pattern: {rid} {ms:.1f} ms (limit {BENCH_LIMIT_MS:g} ms)")
     else:
-        print("slowest rule: none (no rules)")
+        why = "no patterns" if rules else "no rules"
+        print(f"slowest pattern: none ({why})")
     print(f"machine: {platform.platform()}, Python {platform.python_version()}")
     for rid, ms in worst:
         if ms >= BENCH_LIMIT_MS:
@@ -332,8 +385,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     bench = verbs.add_parser(
         "bench",
-        help="measure decision latency and the worst case per rule",
-        description="Print decision latency percentiles and the slowest input per rule.",
+        help="measure decision latency, the worst input and the slowest pattern",
+        description="Print decision latency percentiles, the worst input for the whole pack and the slowest pattern.",
     )
     bench.add_argument("--calls", type=int, default=10_000, help="calls to time (default: 10000)")
     bench.add_argument("--rules", default=None, help="rules file (default: the packaged pack)")

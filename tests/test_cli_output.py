@@ -1,4 +1,5 @@
 import io
+import itertools
 import json
 import re
 import shutil
@@ -214,21 +215,44 @@ def test_bench_layout(capsys):
     assert lines[1] == "decision latency over 1,200 calls"
     assert re.fullmatch(r"  p50  \d+\.\d\d ms", lines[2])
     assert re.fullmatch(r"  p95  \d+\.\d\d ms", lines[3])
-    assert lines[4] == "worst case per rule, input of 49,999 characters"
-    assert re.fullmatch(r"  never-delete {4}\d+\.\d ms", lines[5])
-    assert re.fullmatch(r"  never-truncate  \d+\.\d ms", lines[6])
-    assert re.fullmatch(r"slowest rule: never-(?:delete|truncate) \d+\.\d ms \(limit 5 ms\)", lines[7])
-    assert re.fullmatch(r"machine: .+, Python \d+\.\d+\.\d+", lines[8])
-    assert len(lines) == 9
-    assert all(line.startswith("toolgate: warning: ") and "5 ms limit" in line for line in err.splitlines())
+    assert lines[4] == "worst case, whole pack, one input of 49,999 characters"
+    assert re.fullmatch(r"  reading the command  \d+\.\d ms", lines[5])
+    assert re.fullmatch(r"  checking the rules   \d+\.\d ms", lines[6])
+    names = "|".join(name for name, _ in cli._worst_case_inputs(49_999))
+    assert re.fullmatch(rf"  total {{16}}\d+\.\d ms \(input: (?:{names})\)", lines[7])
+    assert re.fullmatch(r"slowest pattern: never-(?:delete|truncate) \d+\.\d ms \(limit 5 ms\)", lines[8])
+    assert re.fullmatch(r"machine: .+, Python \d+\.\d+\.\d+", lines[9])
+    assert len(lines) == 10
+    # The deeply nested input also makes the engine say that it skipped the warn rule.
+    assert all(
+        line.startswith("toolgate: warning: ") and ("5 ms limit" in line or "nested too deep" in line)
+        for line in err.splitlines()
+    )
 
 
 def test_bench_warns_at_limit(capsys, monkeypatch):
-    ticks = iter(range(0, 10**9, 6_000_000))
+    ticks = itertools.count(0, 6_000_000)
     monkeypatch.setattr(cli.time, "perf_counter", lambda: next(ticks) / 1e9)
     code, _out, err = run(capsys, ["bench", "--calls", "5", "--rules", SOLO])
     assert code == 0
     assert err == "toolgate: warning: never-delete is at or over the 5 ms limit\n"
+
+
+def test_bench_worst_case_inputs():
+    inputs = dict(cli._worst_case_inputs(49_999))
+    assert list(inputs) == [
+        "many short commands", "many pipes", "many backticks", "open parentheses",
+        "one long word", "many home paths", "deep nesting",
+    ]
+    assert {len(text) for text in inputs.values()} == {49_999}
+    assert 6_000 <= len(set(inputs["many short commands"].split(";"))) <= 7_000
+
+
+def test_bench_with_no_rules(capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_rules", lambda path: [])
+    code, out, err = run(capsys, ["bench", "--calls", "12"])
+    assert (code, err) == (0, "")
+    assert "slowest pattern: none (no rules)\n" in out
 
 
 # --- version, help, usage ------------------------------------------------
