@@ -7,6 +7,8 @@ import unicodedata
 
 def normalize(text: str) -> str:
     """Fold lookalike characters (NFKC), then drop zero-width and other format characters."""
+    if text.isascii():  # plain ASCII has nothing to fold or drop
+        return text
     folded = unicodedata.normalize("NFKC", text)
     return "".join(ch for ch in folded if unicodedata.category(ch) != "Cf")
 
