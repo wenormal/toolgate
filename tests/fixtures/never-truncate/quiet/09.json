@@ -1,0 +1,1 @@
+{"tool": "Bash", "input": {"command": "(echo > /dev/udp/localhost/53) 2>/dev/null"}}

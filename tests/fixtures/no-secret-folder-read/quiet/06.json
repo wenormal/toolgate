@@ -1,1 +1,1 @@
-{"tool": "read_file", "input": {"file_path": "$HOME/.ssh/id_rsa.pub"}}
+{"tool": "read_file", "input": {"file_path": "$HOME/.ssh/release_signing.pub"}}

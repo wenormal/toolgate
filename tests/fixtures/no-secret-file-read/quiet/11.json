@@ -1,0 +1,1 @@
+{"tool": "Bash", "input": {"command": "curl --cert client.pem --key client.key https://example.com/"}}
