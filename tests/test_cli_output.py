@@ -211,7 +211,7 @@ def test_bench_layout(capsys):
     code, out, err = run(capsys, ["bench", "--calls", "1200", "--rules", GATE])
     assert code == 0
     lines = out.splitlines()
-    assert lines[0] == "toolgate bench 0.1.0"
+    assert lines[0] == "toolgate bench 0.2.0"
     assert lines[1] == "decision latency over 1,200 calls"
     assert re.fullmatch(r"  p50  \d+\.\d\d ms", lines[2])
     assert re.fullmatch(r"  p95  \d+\.\d\d ms", lines[3])
@@ -260,7 +260,7 @@ def test_bench_with_no_rules(capsys, monkeypatch):
 
 def test_version(capsys):
     code, out, _err = run(capsys, ["--version"])
-    assert (code, out) == (0, "toolgate 0.1.0\n")
+    assert (code, out) == (0, "toolgate 0.2.0\n")
 
 
 def test_help_for_program_and_each_verb(capsys):

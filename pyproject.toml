@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "toolgate"
-version = "0.1.0"
+version = "0.2.0"
 description = "A rule engine that answers allow, warn or block before an agent tool call runs."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-dependencies = ["PyYAML>=6"]
+dependencies = ["PyYAML>=6.0.5"]
 
 [project.scripts]
 toolgate = "toolgate.cli:main"
