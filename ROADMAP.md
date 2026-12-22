@@ -9,6 +9,7 @@ Phase 2 of 4 is v0.2.0. Each line below is sized to fit one issue.
 - Add `toolgate scan-text` to run the content pass on a file or on stdin.
 - Add six more rules to the default pack.
 - Resolve symlinks before a path rule decides.
+- Read the glob pattern field of file tools.
 - Add a rule compiler that keeps the rules document and the rule file in step.
 
 ## Later

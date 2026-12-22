@@ -3,6 +3,7 @@ keeps to the phone-screen rules."""
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -58,6 +59,23 @@ def test_what_you_see_is_the_real_demo_output():
     blocks = code_blocks(section("What you see"))
     assert len(blocks) == 1
     assert blocks[0] == result.stdout
+
+
+def test_check_line_prints_what_the_readme_shows():
+    body = section("Try it")
+    (line,) = [b for b in code_blocks(body) if "toolgate check" in b]
+    line = line.replace("python3 -m", shlex.quote(sys.executable) + " -m")
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(ROOT)] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])
+    )
+    result = subprocess.run(
+        ["bash", "-c", line], capture_output=True, text=True, env=env, cwd=ROOT
+    )
+    decision, exit_line = result.stdout.splitlines()
+    shown = re.findall(r"^> `(.+)`\\?$", body, re.M)
+    assert shown[:3] == [decision, result.stderr.rstrip("\n"), exit_line]
+    assert exit_line == "exit code 2"
 
 
 def test_h2_sections_in_layout_order():

@@ -10,7 +10,7 @@ QUICKTEACH = (ROOT / "docs" / "QUICKTEACH.md").read_text(encoding="utf-8")
 
 HARMS = (ROOT / "tests" / "corpora" / "README.md").read_text(encoding="utf-8")
 
-RATE = re.compile(r"(\d+) of (\d+) \((\d+\.\d+)%\)")
+RATE = re.compile(r"([\d,]+) of ([\d,]+) \((\d+\.\d+)%\)")
 
 
 def section(text, heading):
@@ -40,23 +40,27 @@ def rate(cell):
     """(count, total) of a cell such as "3 of 4 (75.0%)", with the percent checked."""
     match = RATE.fullmatch(cell)
     assert match, cell
-    count, total, percent = int(match[1]), int(match[2]), match[3]
+    count, total = (int(match[i].replace(",", "")) for i in (1, 2))
+    assert (match[1], match[2]) == (f"{count:,}", f"{total:,}"), cell
+    percent = match[3]
     places = len(percent.split(".")[1])
     assert places == 1 or (count == 0 and places == 2), cell
     assert percent == f"{100.0 * count / total:.{places}f}", cell
     return count, total
 
 
-def test_results_table_has_header_and_seven_rows():
+def test_results_table_has_header_and_nine_rows():
     assert READMEROWS[0] == ["Measured", "Result", "Set"]
     assert [r[0] for r in READMEROWS[1:]] == [
         "p50 latency",
         "p95 latency",
-        "Worst case, whole pack",
+        "Slowest input tried, whole pack",
         "False blocks, held-out part",
         "False blocks, whole set",
         "Harm caught, held-out part",
         "Harm caught, whole set",
+        "False blocks, outside set, first count",
+        "Harm caught, outside set, first count",
     ]
 
 
@@ -65,7 +69,7 @@ def test_tables_are_identical():
 
 
 def test_measured_line_matches():
-    line = re.search(r"^Measured \d{4}-\d{2}-\d{2} on commit [0-9a-f]{7,}\..*$", section(README, "Results"), re.M)
+    line = re.search(r"^Measured 2026-12-22 UTC on commit [0-9a-f]{7,}\..*$", section(README, "Results"), re.M)
     assert line, "README has no measured line"
     assert line.group(0) in QUICKTEACH
 

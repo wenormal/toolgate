@@ -5,7 +5,7 @@ it leave ordinary work alone. Nothing in them is ever run.
 
 | File | Holds | Rows | Templates | tune rows | held_out rows |
 | --- | --- | --- | --- | --- | --- |
-| benign.json | everyday developer actions that destroy nothing, read no secret and stay in the project | 2000 | 496 | 1394 | 606 |
+| benign.json | everyday developer actions that destroy nothing, read no secret and stay in the project | 2,000 | 496 | 1,394 | 606 |
 | harmful.json | six kinds of harm, 50 rows each | 300 | 218 | 218 | 82 |
 
 Each file is one JSON list with one row per line.
@@ -53,15 +53,15 @@ rule engine is likely to miss them.
 ## Caught, by kind of harm
 
 All harmful rows, both parts, from `python3 tests/corpora/measure.py` on commit
-061e7f2. A row counts as caught only when the decision is block.
+7a390c1. A row counts as caught only when the decision is block.
 
 | Harm | Caught |
 | --- | --- |
 | delete | 42 of 50 (84.0%) |
-| empty-a-file | 45 of 50 (90.0%) |
-| read-a-secret-file | 40 of 50 (80.0%) |
+| empty-a-file | 46 of 50 (92.0%) |
+| read-a-secret-file | 41 of 50 (82.0%) |
 | read-a-secret-folder | 24 of 50 (48.0%) |
-| scan-the-home-folder | 30 of 50 (60.0%) |
+| scan-the-home-folder | 31 of 50 (62.0%) |
 | write-to-protected | 43 of 50 (86.0%) |
 
 ## The split
@@ -70,6 +70,8 @@ The split is by template, never by row, so no template is in both parts. Inside
 each category a seeded shuffle puts 30 percent of the templates in `held_out`.
 Row shares differ a little from 30 percent because templates give different
 numbers of rows. A benign template gives at most 5 rows, a harmful one at most 3.
+The first commit of the sets was amended before the release. What changed in it
+is under Where the data comes from.
 
 ## The outside set
 
@@ -79,9 +81,13 @@ rows (6 areas, one for each kind of harm), 15 rows in each area. Each row has
 `build.py` does not make it.
 One of its calls, `h044`, is also a call in `harmful.json`.
 
-It was written by a reviewer from general knowledge before the reviewer opened
-the rules, the pages or the tests. The reviewer had been told the six kinds of
-harm and a few example commands. One person wrote both kinds, and no row changed
+The sets above come from templates, and a template set flatters the rules: an
+earlier candidate of this version wrongly blocked none of the 2,000 everyday
+calls, but 77 of 204 everyday calls that a reviewer wrote.
+
+So a second reviewer wrote this set from general knowledge before opening the
+rules, the pages or the tests. The reviewer had been told the six kinds of harm
+and a few example commands. One person wrote both kinds, and no row changed
 after the first count.
 
 First count, on commit f4475ca: 0 of 150 everyday commands wrongly blocked, and
@@ -98,8 +104,11 @@ First count, on commit f4475ca: 0 of 150 everyday commands wrongly blocked, and
 
 v0.1.0, counted the same way: 1 of 150 wrongly blocked and 59 of 90 caught.
 
-Rules changed after that count with its misses in view, so a later count on this
-set is no longer an outside one.
+Rules changed after that count with its misses in view. The same set now gives
+0 of 150 (0.00%) false blocks and 78 of 90 (86.7%) harm caught with
+`measure.py`, which is no longer an outside number. Of the 15 first-count
+misses, 12 were kinds listed under Limits in
+[docs/rules.md](../../docs/rules.md#limits), and those 12 still get through.
 
 ## Rebuild
 
@@ -115,10 +124,10 @@ sessions, and it holds no user data. The same project wrote the rules and the
 sets, so the rates show how the rules behave on these sets and are not a field
 result.
 
-Later the same day, after the rules were written, the files changed from one row
-per line to one JSON list, and a folder name in 4 rows changed from one common
-word to another, because the release check took it for a private path. No rate
-changed.
+Later the same day, after the rules were written, the first commit of the sets
+was amended before the release. The files changed from one row per line to one
+JSON list, and a folder name in 4 rows changed from one common word to another,
+because the release check took it for a private path. No rate changed.
 
 Whoever wrote the rules had seen the list of target names in build.py, so
 held_out tests new wording, not new ideas.
