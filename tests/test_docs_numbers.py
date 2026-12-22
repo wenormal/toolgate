@@ -1,4 +1,5 @@
-"""The README Results table and the one-page summary must agree."""
+"""The README Results table, the one-page summary and the counts by kind of
+harm must agree."""
 
 import re
 from pathlib import Path
@@ -7,7 +8,9 @@ ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 QUICKTEACH = (ROOT / "docs" / "QUICKTEACH.md").read_text(encoding="utf-8")
 
-NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)*")
+HARMS = (ROOT / "tests" / "corpora" / "README.md").read_text(encoding="utf-8")
+
+RATE = re.compile(r"(\d+) of (\d+) \((\d+\.\d+)%\)")
 
 
 def section(text, heading):
@@ -33,26 +36,32 @@ READMEROWS = table_rows(section(README, "Results"))
 QUICKROWS = table_rows(section(QUICKTEACH, "3. The numbers"))
 
 
-def test_results_table_has_header_and_four_rows():
+def rate(cell):
+    """(count, total) of a cell such as "3 of 4 (75.0%)", with the percent checked."""
+    match = RATE.fullmatch(cell)
+    assert match, cell
+    count, total, percent = int(match[1]), int(match[2]), match[3]
+    places = len(percent.split(".")[1])
+    assert places == 1 or (count == 0 and places == 2), cell
+    assert percent == f"{100.0 * count / total:.{places}f}", cell
+    return count, total
+
+
+def test_results_table_has_header_and_seven_rows():
     assert READMEROWS[0] == ["Measured", "Result", "Set"]
     assert [r[0] for r in READMEROWS[1:]] == [
         "p50 latency",
         "p95 latency",
-        "False-block rate",
-        "Catch rate",
+        "Worst case, whole pack",
+        "False blocks, held-out part",
+        "False blocks, whole set",
+        "Harm caught, held-out part",
+        "Harm caught, whole set",
     ]
 
 
 def test_tables_are_identical():
     assert QUICKROWS == READMEROWS
-
-
-def test_every_readme_number_is_in_quickteach_row():
-    quick = {r[0]: r for r in QUICKROWS}
-    for row in READMEROWS[1:]:
-        for cell in row[1:]:
-            for number in NUMBER.findall(cell):
-                assert number in NUMBER.findall(" ".join(quick[row[0]][1:]))
 
 
 def test_measured_line_matches():
@@ -61,13 +70,20 @@ def test_measured_line_matches():
     assert line.group(0) in QUICKTEACH
 
 
-def test_worst_case_figures_match():
-    pattern = r"(\d+) to (\d+) ms per rule"
-    assert re.search(pattern, README).groups() == re.search(pattern, QUICKTEACH).groups()
-
-
 def test_latency_values_are_numbers():
-    for row in READMEROWS[1:3]:
+    for row in READMEROWS[1:4]:
         assert re.fullmatch(r"\d+\.\d+ ms", row[1])
-    for row in READMEROWS[3:]:
-        assert row[1] == "Not yet measured, planned for v0.2.0"
+
+
+def test_each_percent_equals_its_count():
+    for row in READMEROWS[4:]:
+        rate(row[1])
+
+
+def test_counts_by_harm_add_up_to_the_whole_set():
+    rows = table_rows(section(HARMS, "Caught, by kind of harm"))
+    assert rows[0] == ["Harm", "Caught"]
+    assert len(rows) == 7
+    counts = [rate(row[1]) for row in rows[1:]]
+    whole = {r[0]: r for r in READMEROWS}["Harm caught, whole set"]
+    assert (sum(c for c, _ in counts), sum(n for _, n in counts)) == rate(whole[1])

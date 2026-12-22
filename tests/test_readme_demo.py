@@ -92,7 +92,7 @@ def test_coming_next_bullets():
     body = section("Coming next")
     items = bullets(body)
     assert 3 <= len(items) <= 5
-    assert all(item.endswith("(planned for v0.2.0)") for item in items)
+    assert all(item.endswith("(planned for v0.3.0)") for item in items)
     assert "Later phases: [ROADMAP.md](ROADMAP.md)." in body
 
 
@@ -115,4 +115,4 @@ def test_design_choices_match_quickteach():
 def test_fixed_lines():
     assert "Issues welcome." in section("Contributing")
     assert "MIT. See LICENSE." in section("Licence")
-    assert "Latest: v0.1.0." in section("Releases")
+    assert "Latest: v0.2.0." in section("Releases")
