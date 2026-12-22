@@ -1,0 +1,236 @@
+"""Rules that match on parsed commands, on file paths, or on any of several sets."""
+
+import io
+import json
+
+import pytest
+
+from toolgate import cli, engine
+from toolgate.engine import decide, load_rules
+from toolgate.types import Decision, Rule, RuleLoadError
+
+NESTING = Decision("block", "input-nesting", "nested too deep to check", None)
+DEEP = "echo $(echo $(echo $(echo $(echo $(ls)))))"
+
+
+def write_rules(tmp_path, *rules):
+    """Write the rules as JSON, which is also YAML, and return the path."""
+    path = tmp_path / "rules.yaml"
+    path.write_text(json.dumps({"rules": list(rules)}), encoding="utf-8")
+    return path
+
+
+def entry(match, action="block", rule_id="r", tools=("*",)):
+    return {"id": rule_id, "tools": list(tools), "match": match, "action": action}
+
+
+def one(tmp_path, match, **kwargs):
+    return load_rules(write_rules(tmp_path, entry(match, **kwargs)))
+
+
+def bash(command):
+    return {"tool": "Bash", "input": {"command": command}}
+
+
+def file_call(tool, path, field="file_path"):
+    return {"tool": tool, "input": {field: path}}
+
+
+@pytest.mark.parametrize(
+    "match, fire, quiet",
+    [
+        ({"programs": ["rm", "rmdir"]}, "/bin/rm x", "echo rm"),
+        ({"programs": [""]}, "> out.txt", "echo hi > out.txt"),
+        ({"args": ["^-delete$"]}, "find . -delete", "find . -name x-delete"),
+        ({"args": ["^-r$", "^-f$"]}, "rm -r -f x", "rm -r x"),
+        ({"args": ["^push --force$"]}, "git push --force", "git push origin --force"),
+        ({"last_arg": "^/$"}, "cp -r src / -v", "cp / dest"),
+        ({"reads": "secret"}, "sort < secret.txt", "cat secret.txt"),
+        ({"writes": "log"}, "date >> run.log", "date < run.log"),
+        ({"overwrites": "log"}, "date > run.log", "date >> run.log"),
+    ],
+)
+def test_command_keys_fire_and_stay_quiet(tmp_path, match, fire, quiet):
+    rules = one(tmp_path, match)
+    assert decide(bash(fire), rules).decision == "block"
+    assert decide(bash(quiet), rules).decision == "allow"
+
+
+def test_all_keys_hold_on_the_same_command(tmp_path):
+    rules = one(tmp_path, {"programs": ["ls"], "args": ["x"]})
+    assert decide(bash("ls x"), rules).decision == "block"
+    assert decide(bash("ls; rm x"), rules).decision == "allow"
+
+
+def test_command_is_normalized_before_parsing(tmp_path):
+    rules = one(tmp_path, {"programs": ["rm"]})
+    assert decide(bash("r​m x"), rules).decision == "block"
+
+
+def test_command_set_ignores_path_fields(tmp_path):
+    rules = one(tmp_path, {"programs": ["rm"]})
+    assert decide(file_call("Write", "rm", "path"), rules).decision == "allow"
+
+
+def test_path_key_reads_both_fields_after_normalizing(tmp_path):
+    rules = one(tmp_path, {"path": r"(?:^|/)app/\.env$"})
+    assert decide(file_call("Read", "app/sub/../.env", "path"), rules).decision == "block"
+    assert decide(file_call("Read", "app/.env"), rules).decision == "block"
+    assert decide(file_call("Read", "app/env.md"), rules).decision == "allow"
+
+
+def test_path_set_never_looks_at_command_text(tmp_path):
+    rules = one(tmp_path, {"path": r"\.env"})
+    assert decide(bash("cat app/.env"), rules).decision == "allow"
+
+
+def test_tool_with_path(tmp_path):
+    rules = one(tmp_path, {"tool": "^read", "path": r"\.env$"})
+    assert decide(file_call("Read", "app/.env"), rules).decision == "block"
+    assert decide(file_call("Write", "app/.env"), rules).decision == "allow"
+    assert decide(file_call("Read", "app/main.py"), rules).decision == "allow"
+
+
+def test_any_needs_only_one_set(tmp_path):
+    match = {"any": [{"programs": ["rm"]}, {"path": r"\.env$"}, {"command_pattern": "mkfs"}]}
+    rules = one(tmp_path, match)
+    for call in (bash("rm x"), file_call("Read", "app/.env"), bash("echo mkfs")):
+        assert decide(call, rules).decision == "block", call
+    for call in (bash("ls"), file_call("Read", "app/main.py")):
+        assert decide(call, rules).decision == "allow", call
+
+
+@pytest.mark.parametrize(
+    "match, key",
+    [
+        ({"programs": ["rm"], "path": "x"}, "programs, path"),
+        ({"args": ["x"], "command_pattern": "x"}, "args, command_pattern"),
+        ({"path": "x", "path_pattern": "x"}, "path, path_pattern"),
+        ({"programs": []}, "programs"),
+        ({"args": []}, "args"),
+        ({"command_pattern_all": []}, "command_pattern_all"),
+        ({"any": []}, "any"),
+        ({"program": ["rm"]}, "program"),
+        ({"tool": "Read"}, "tool"),
+        ({"programs": "rm"}, "programs"),
+        ({"programs": [True]}, "programs"),
+        ({"args": "x"}, "args"),
+        ({"args": [1]}, "args"),
+        ({"last_arg": ["x"]}, "last_arg"),
+        ({"reads": 1}, "reads"),
+        ({"writes": None}, "writes"),
+        ({"overwrites": {}}, "overwrites"),
+        ({"path": ["x"]}, "path"),
+        ({"path": "x", "tool": 1}, "tool"),
+        ({"any": {"programs": ["rm"]}}, "any"),
+        ({"any": [{"programs": ["rm"]}], "path": "x"}, "any"),
+        ({"args": ["(a+)+"]}, "args"),
+        ({"args": ["ok", "(oops"]}, "args"),
+        ({"last_arg": "(oops"}, "last_arg"),
+        ({"reads": "(a+)+"}, "reads"),
+        ({"writes": "(a+)+"}, "writes"),
+        ({"overwrites": "(a+)+"}, "overwrites"),
+        ({"path": "(a+)+"}, "path"),
+        ({"path": "x", "tool": "(a+)+"}, "tool"),
+        # Harmless with case, risky without it, and tool is matched without it.
+        ({"path": "x", "tool": "(a|A)+"}, "tool"),
+        ({"path": "x", "tool": "(?a)(?u)x"}, "tool"),
+    ],
+)
+def test_load_errors_name_file_rule_and_key(tmp_path, match, key):
+    path = write_rules(tmp_path, entry({"programs": ["ls"]}, rule_id="fine"), entry(match))
+    with pytest.raises(RuleLoadError) as err:
+        load_rules(path)
+    assert (err.value.file, err.value.rule_id) == (str(path), "r")
+    assert key in err.value.reason
+
+
+@pytest.mark.parametrize(
+    "bad, key",
+    [
+        ({"programs": ["rm"], "path": "x"}, "programs, path"),
+        ({"programs": []}, "programs"),
+        ({"nope": "x"}, "nope"),
+        ({"tool": "Read"}, "tool"),
+        ({"writes": 1}, "writes"),
+        ({"args": ["(a+)+"]}, "args"),
+        ({"any": [{"programs": ["rm"]}]}, "any"),
+        ({}, "any"),
+        ("rm", "any"),
+    ],
+)
+def test_load_errors_inside_any_give_the_set_number(tmp_path, bad, key):
+    with pytest.raises(RuleLoadError) as err:
+        one(tmp_path, {"any": [{"programs": ["ls"]}, bad]})
+    assert err.value.rule_id == "r"
+    assert "set 2 " in err.value.reason
+    assert key in err.value.reason
+
+
+def test_nesting_blocks_when_a_block_rule_needs_the_commands(tmp_path, capsys):
+    rules = load_rules(
+        write_rules(
+            tmp_path,
+            entry({"command_pattern": "echo"}, rule_id="text"),
+            entry({"programs": ["rm"]}, "warn", rule_id="warned"),
+            entry({"any": [{"path": "x"}, {"programs": ["rm"]}]}, rule_id="parsed"),
+        )
+    )
+    assert decide(bash(DEEP), rules) == NESTING
+    assert capsys.readouterr().err == (
+        "toolgate: warning: input nested too deep; skipped 1 warn rule(s)\n"
+    )
+
+
+def test_nesting_skips_warn_rules_and_still_runs_the_others(tmp_path, capsys):
+    rules = load_rules(
+        write_rules(
+            tmp_path,
+            entry({"programs": ["echo"]}, "warn", rule_id="warned"),
+            entry({"command_pattern": "rm"}, rule_id="text"),
+            entry({"programs": ["rm"]}, rule_id="other-tool", tools=("Other",)),
+        )
+    )
+    assert decide(bash(DEEP), rules).decision == "allow"
+    assert capsys.readouterr().err == (
+        "toolgate: warning: input nested too deep; skipped 1 warn rule(s)\n"
+    )
+    assert decide(bash(DEEP + "; rm x"), rules).rule_id == "text"
+
+
+def test_nesting_exits_2_on_the_command_line(tmp_path, monkeypatch, capsys):
+    path = write_rules(tmp_path, entry({"programs": ["rm"]}))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(bash(DEEP))))
+    assert cli.main(["check", "--rules", str(path)]) == 2
+    assert json.loads(capsys.readouterr().out) == NESTING.to_json()
+
+
+def test_commands_are_parsed_once_and_only_when_needed(tmp_path, monkeypatch):
+    seen = []
+    real = engine.parse_commands
+    monkeypatch.setattr(engine, "parse_commands", lambda text: seen.append(text) or real(text))
+    decide(bash("ls"), one(tmp_path, {"command_pattern": "rm"}))
+    decide(bash("ls"), one(tmp_path, {"programs": ["rm"]}, tools=("Other",)))
+    assert seen == []
+    rules = one(tmp_path, {"programs": ["rm"]}) + one(tmp_path, {"args": ["x"]})
+    decide(bash("ls"), rules)
+    assert seen == ["ls"]
+
+
+@pytest.mark.parametrize("action, decision", [("block", "block"), ("warn", "allow")])
+@pytest.mark.parametrize("broken", ["_command_holds", "parse_commands"])
+def test_command_set_that_raises(tmp_path, monkeypatch, capsys, broken, action, decision):
+    def fail(*args):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(engine, broken, fail)
+    rules = one(tmp_path, {"programs": ["rm"]}, action=action)
+    assert decide(bash("ls"), rules).decision == decision
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "rule r failed (RuntimeError)" in err
+
+
+def test_broken_rule_built_by_hand_fails_closed():
+    match = {"any": [5, {"programs": ["rm"]}]}
+    rule = Rule(id="hand", tools=("*",), match=match, action="block", message="", cite=None)
+    assert decide(bash("ls"), [rule]).decision == "block"
