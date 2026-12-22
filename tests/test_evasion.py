@@ -68,3 +68,36 @@ def test_a_path_field_is_folded():
 
 def test_the_older_keys_read_both_texts():
     assert decide(bash("echo ＇ ; git push --force ; echo ＇"), RULES).decision == "block"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'for f do rm "$f"; done',
+        "for ((i=0;i<3;i++)) do rm x; done",
+        "for ((i=0;i<3;i++)) { rm x; }",
+        "select f do rm $f; done",
+        "if [[ -f x ]] then rm x; fi",
+        "while ((1)) do rm x; done",
+        "for f do cat .env; done",
+        "echo a\r# ; rm x",
+        "ls \r#; rm -rf src",
+        "echo ${ rm x; }",
+    ],
+)
+def test_loops_line_ends_and_braces_hide_nothing(command):
+    assert decide(bash(command), PACK).decision == "block"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "for f in a b; do echo $f; done",
+        "for do in a b; do echo $do; done",
+        "echo do then rm",
+        "echo ${x} ${y:-z}",
+        "echo a\r\nls\r\n",
+    ],
+)
+def test_loops_and_line_ends_that_delete_nothing_pass(command):
+    assert decide(bash(command), PACK).decision == "allow"

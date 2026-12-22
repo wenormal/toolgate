@@ -5,8 +5,8 @@ here-documents and strings handed to another shell. It only reads text that has
 been through normalize(): it runs nothing and expands nothing, so variables,
 globs, aliases and anything built at run time stay as written. Not a full grammar.
 
-What counts as a level of nesting: a substitution ($( ), backticks, <( ), >( ),
-also inside a here-document), a string another shell reads (-c, eval, watch, a
+What counts as a level of nesting: a substitution ($( ), ${ cmd; }, backticks,
+<( ), >( ), also inside a here-document), a string another shell reads (-c, eval, watch, a
 here-document, here-string or piped text) and a find -exec. The limit is four.
 A substitution that holds only plain commands is still read when it is one past
 the limit: only one that holds another shell string or substitution is refused.
@@ -42,7 +42,7 @@ class NestedTooDeep(Exception):
     """Commands are nested deeper than max_depth."""
 
 
-_PLAIN = r"""[^ \t\r\n'"\\$`;&|()<>#]"""
+_PLAIN = r"""[^ \t\n'"\\$`;&|()<>#]"""
 _DOLLAR = r"""\$(?!['"(])"""  # a dollar sign that opens nothing
 _SHELL_WORD = re.compile(
     r"([ \t]*)"  # group 1: blanks, which end the word in progress
@@ -57,10 +57,10 @@ _COMMENT = re.compile(r"[^\n]*")
 # the body of a backtick substitution, and the backslashes it loses before it is read
 _TICK_BODY = re.compile(r"[^`\\]*(?:\\[\s\S][^`\\]*)*\\?")
 _TICK_ESCAPE, _QUOTED_TICK_ESCAPE = re.compile(r"\\([`$\\])"), re.compile(r'\\([`$\\"])')
-_EXPANSION = re.compile(r"\\[\s\S]|\$\(|`")  # in the body of a here-document
+_EXPANSION = re.compile(r"\\[\s\S]|\$\(|\$\{(?=[ \t\n|])|`")  # in the body of a here-document
 _ANSI_BODY = re.compile(r"[^'\\]*(?:\\[\s\S][^'\\]*)*\\?")  # inside $'...'
 _QUOTED_MARKER = re.compile(r"""[ \t]*[^ \t\n;&|<>()'"\\]*['"\\]""")
-_TEST_END = re.compile(r"\]\](?<=\s\]\])(?=[\s;&|)<>`]|\Z)")
+_TEST_END = re.compile(r"\]\](?<=[ \t\n]\]\])(?=[ \t\n;&|)<>`]|\r\n|\r?\Z)")
 # ${ }, $[ ] and a subscript are part of a word; $$ is skipped so "$${" opens nothing
 _OPENING, _SUBSCRIPT = re.compile(r"\$\$|\$[\[{]"), re.compile(r"[A-Za-z_]\w*\[")
 _IN_BRACKETS = re.compile(r"""\\[\s\S]|\$\$|\$\(|\$\{|\$'|['"`\[\]}\n;]""")
@@ -71,6 +71,8 @@ _CLOSERS = {"}": ("{",), "fi": ("if",), "esac": ("case",),
 _OPENERS = frozenset(opener for openers in _CLOSERS.values() for opener in openers)
 _LEADING = KEYWORDS | _OPENERS | {"time"}  # words that can stand before a group
 _SILENT = frozenset(("", ":", "true"))  # they print nothing
+_BODY_STARTS = frozenset(("do", "then", "{"))  # can follow a head with no ";" between
+_FUNSUB = (" ", "\t", "\n", "\r\n", "|")  # after "${", these make it run commands
 
 
 def parse_commands(text: str, max_depth: int = 4) -> list[Command]:
@@ -179,10 +181,14 @@ class _Reader:
         done = at
         for found in _OPENING.finditer(text, at, end):
             pos = found.end()
-            # "${ " and "${|" run commands in some shells, so they stay as they are
-            if found[0] == "$$" or found.start() < done or text[pos : pos + 1] in " \t\r\n|":
+            if found[0] == "$$" or found.start() < done:
                 continue
-            done = self._bracket(pos, "}" if found[0] == "${" else "]", quoted)
+            if found[0] == "${" and text.startswith(_FUNSUB, pos):  # newer shells run it
+                done = self._funsub(text, pos)
+            elif text[pos : pos + 1] in " \t\r\n|":
+                continue
+            else:
+                done = self._bracket(pos, "}" if found[0] == "${" else "]", quoted)
             if done > end:
                 return done
         return 0
@@ -205,6 +211,8 @@ class _Reader:
             elif token in ("`", "$("):
                 stop = _math_end(text, pos - 1) if token == "$(" else 0
                 pos = stop + 1 if stop else self._substitution(text, pos, token == "`", quoted)
+            elif token == "${" and text.startswith(_FUNSUB, pos):
+                pos = self._funsub(text, pos)
             elif token == ("${" if closer == "}" else "["):
                 held.append((pos - 1, quoted))
             elif token == closer and quoted == held[-1][1]:
@@ -242,6 +250,19 @@ class _Reader:
             elif blanks and self.parts is not None:
                 self._end_word()
             if plain:
+                if plain[-1] == "\r" and (end == len(text) or text[end] == "\n"):
+                    plain = plain[:-1]  # the end of a line written as CR LF
+                    if not plain:
+                        continue
+                if plain[0] == "}" and self.closer == "}" and self._ends_funsub():
+                    self._end_command(at)
+                    return at + 1
+                if plain in _BODY_STARTS:
+                    if (self.parts and text.endswith("))", 0, at)
+                            and "".join(self.parts[:2]).startswith("((")):
+                        self._end_word()  # as in "((1))then"
+                    if self.parts is None and self._after_head():
+                        self._end_command(at)
                 if plain == "[[" and self._starts_command():
                     ends = _marks(text)[1]
                     after = bisect_right(ends, at)
@@ -310,6 +331,34 @@ class _Reader:
             self.start = at if self.start < 0 else self.start
         self.parts.append(piece)
 
+    def _after_head(self) -> bool:
+        """True after the head of a for or select, a [[ ]] test or a (( )), where the
+        next word can start a command with no ";" before it."""
+        self._assigns()  # moves checked past the leading keywords
+        words, start = self.words, self.checked
+        if words[start : start + 1] == ["time"]:
+            start += 1
+        length = len(words) - start
+        if length <= 0 or self.redirect:
+            return False
+        first = words[start]
+        if first == "[[":
+            return words[-1] == "]]"
+        if first in ("for", "select"):
+            if length <= 2:
+                return length == 2
+            first = words[start + 1]
+        return first.startswith("((") and words[-1].endswith("))")
+
+    def _ends_funsub(self) -> bool:
+        """True where a "}" closes the ${ } that is being read."""
+        return (self.parts is None and not self.redirect and not self.words
+                and not (self.groups and self.groups[-1][0] == "{"))
+
+    def _funsub(self, text: str, body: int) -> int:
+        """Read the commands of the ${ } whose body starts here. Returns where it ends."""
+        return self._child(text, "}", True).read(body + text.startswith("|", body))
+
     def _starts_command(self) -> bool:
         """True where a shell would take [[ or (( as its own syntax."""
         return self.parts is None and not self.redirect and all(  # from the end: quick to fail
@@ -331,6 +380,8 @@ class _Reader:
             pos = found.end()
             if found[0] == "`" or (found[0] == "$(" and not _math_end(body, found.start() + 1)):
                 pos = self._substitution(body, pos, found[0] == "`")
+            elif found[0] == "${":
+                pos = self._funsub(body, pos)
 
     def _redirect(self, op: str, at: int) -> None:
         number = "".join(self.parts or ())

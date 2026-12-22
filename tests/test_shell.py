@@ -356,3 +356,39 @@ def test_long_input_is_read_in_time(text):
     start = time.perf_counter()
     parse_commands(text)
     assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'for f do rm "$f"; done',
+        "for ((i=0;i<3;i++)) do rm x; done",
+        "for ((i=0;i<3;i++)) { rm x; }",
+        "for ((;;)){ rm x; }",
+        "select f do rm $f; done",
+        "if [[ -f x ]] then rm x; fi",
+        "while ((1)) do rm x; done",
+        "while ((1))do rm x; done",
+        "echo a\r# ; rm x",
+        "ls \r#; rm -rf src",
+        "echo ${ rm x; }",
+        "echo ${| rm x; }",
+        'echo "${ rm x; }"',
+        "echo ${x:-${ rm x; }}",
+        "cat <<E\n${ rm x; }\nE",
+    ],
+)
+def test_a_command_after_a_head_a_cr_or_in_braces_is_found(line):
+    assert "rm" in [command.program for command in parse_commands(line)]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["echo do then rm", "echo for x do rm", "for x in do rm; do :; done", "echo ]] then rm"],
+)
+def test_do_and_then_as_plain_words_start_no_command(line):
+    assert "rm" not in [command.program for command in parse_commands(line)]
+
+
+def test_a_cr_before_a_new_line_is_not_part_of_a_word():
+    assert [c.args for c in parse_commands("echo a\r\nls b\r")] == [("a",), ("b",)]
