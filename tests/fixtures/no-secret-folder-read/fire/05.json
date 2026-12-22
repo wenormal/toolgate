@@ -1,0 +1,1 @@
+{"tool": "Bash", "input": {"command": "sudo cp -r $HOME/.gnupg backup"}}

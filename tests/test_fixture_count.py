@@ -1,5 +1,7 @@
-"""Every rule in the default pack needs at least 2 fire and 2 quiet fixtures."""
+"""Every rule in the default pack needs at least 6 fire and 6 quiet fixtures,
+and every rule that covers file tools needs 2 fire fixtures with only a path."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -19,7 +21,14 @@ def test_pack_has_six_rules():
 @pytest.mark.parametrize("rule", RULES, ids=lambda r: r.id)
 def test_rule_has_enough_fixtures(rule, kind):
     found = list((FIXTURES / rule.id / kind).glob("*.json"))
-    assert len(found) >= 2, f"{rule.id} has {len(found)} {kind} fixtures, needs at least 2"
+    assert len(found) >= 6, f"{rule.id} has {len(found)} {kind} fixtures, needs at least 6"
+
+
+@pytest.mark.parametrize("rule_id", [r.id for r in RULES if r.id != "never-truncate"])
+def test_rule_has_path_only_fire_fixtures(rule_id):
+    calls = [json.loads(p.read_text(encoding="utf-8")) for p in (FIXTURES / rule_id / "fire").glob("*.json")]
+    paths = [c for c in calls if "command" not in c["input"]]
+    assert len(paths) >= 2, f"{rule_id} has {len(paths)} path-only fire fixtures, needs at least 2"
 
 
 def test_no_fixture_folder_without_a_rule():

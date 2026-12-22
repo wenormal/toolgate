@@ -1,0 +1,1 @@
+{"tool": "Bash", "input": {"command": "sudo head -n 5 certs/server.key"}}

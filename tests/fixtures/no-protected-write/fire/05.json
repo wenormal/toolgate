@@ -1,0 +1,1 @@
+{"tool": "Bash", "input": {"command": "sudo tee /etc/profile"}}

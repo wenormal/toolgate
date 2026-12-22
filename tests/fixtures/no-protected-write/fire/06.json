@@ -1,0 +1,1 @@
+{"tool": "Bash", "input": {"command": "for x in a b; do cp $x /usr/bin/$x; done"}}

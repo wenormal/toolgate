@@ -1,0 +1,1 @@
+{"tool": "Bash", "input": {"command": "for x in a.log b.log; do : > $x; done"}}
