@@ -20,8 +20,8 @@ All notable changes are listed here. The format follows
 
 - The rules were rewritten on programs, arguments and redirects.
 - New match keys by name: `args`, `args_text`, `first_arg`, `files`, `sources`, `target`, `without`, `skip_values_of` and the others that [docs/rules.md](docs/rules.md) lists.
-- A typical decision takes longer than in v0.1.0, because commands are read first: 0.24 ms against 0.06 ms at p50 and 0.51 ms against 0.20 ms at p95, timed the same way on the same machine (CPU time, 12 sample calls, five rounds each in turn). These were timed on an earlier commit of this version. The bench figures in the README come from a later run and differ.
-- By CPU time, the slowest input tried takes 0.22 s. In v0.1.0 deep nesting took 10 s and ended in an error, and its next slowest took 0.13 s.
+- A typical decision takes longer than in v0.1.0, because commands are read first: 0.25 ms against 0.06 ms at p50 and 0.33 ms against 0.22 ms at p95, timed the same way on the same machine (CPU time, 12 sample calls, five rounds each in turn, commit 1c58aee).
+- By CPU time, the slowest input tried takes 0.21 s. In v0.1.0 deep nesting took 8 s and ended in an error, and its next slowest took 0.12 s.
 - On the command sets, measured 2026-12-22 UTC on commit 1c58aee, harm caught went from 114 of 300 to 227 of 300 and false blocks from 9 of 2,000 to 0 of 2,000.
 - On the outside set, v0.1.0 caught 59 of 90 and wrongly blocked 1 of 150. The first count for this version, on commit f4475ca, was 75 of 90 and 0 of 150; after more rule changes it is 78 of 90 and 0 of 150. No harmful call in the three sets that v0.1.0 blocked gets through now.
 - `toolgate bench` prints other lines: the slowest input tried for the whole pack, split into reading and checking, and the slowest pattern.

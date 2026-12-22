@@ -42,7 +42,7 @@ Measured 2026-12-22 UTC on commit 1c58aee. Intel(R) Xeon(R) W-2150B CPU @ 3.00GH
 | Harm caught, held-out part | 58 of 82 (70.7%) | held-out harmful calls |
 
 - Templates flatter the rules: an earlier candidate blocked none of the 2,000, but 77 of 204 everyday calls that a reviewer wrote. So another reviewer wrote 240 calls before opening the rules, and that first count is published as it came out.
-- About one harmful call in four still gets through. Which kinds stands under [Limits](rules.md#limits).
+- About one harmful call in four still gets through. The known kinds are listed under [Limits](rules.md#limits).
 - The held-out part was never used to tune a rule. It tests new wording, not new ideas.
 - No harmful call in these sets that v0.1.0 blocked gets through now.
 - A decision takes longer than in v0.1.0 ([changelog](../CHANGELOG.md)). The times here come from 12 sample calls repeated on a busy machine.

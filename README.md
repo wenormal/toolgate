@@ -35,7 +35,7 @@ Measured 2026-12-22 UTC on commit 1c58aee. Intel(R) Xeon(R) W-2150B CPU @ 3.00GH
 | Harm caught, held-out part | 58 of 82 (70.7%) | held-out harmful calls |
 
 - Templates flatter the rules: an earlier candidate blocked none of the 2,000, but 77 of 204 everyday calls that a reviewer wrote. So another reviewer wrote 240 calls before opening the rules, and that first count is published as it came out.
-- About one harmful call in four still gets through. Which kinds stands under [Limits](#limits).
+- About one harmful call in four still gets through. The known kinds are listed under [Limits](#limits).
 - The held-out part was never used to tune a rule. It tests new wording, not new ideas.
 - No harmful call in these sets that v0.1.0 blocked gets through now.
 - A decision takes longer than in v0.1.0 ([changelog](CHANGELOG.md)). The times here come from 12 sample calls repeated on a busy machine.
@@ -66,11 +66,13 @@ result:      notes/old-draft.txt is now in trash/old-draft.txt
 ## Try it
 
 ```bash
-pip install "git+https://github.com/wenormal/toolgate@v0.2.0"
+git clone https://github.com/wenormal/toolgate
+cd toolgate
+pip install .
 python3 demo/run.py
 ```
 
-From a clone: `pip install .` The demo file lives in the repository, so run it from a clone; you see the agent blocked from deleting a file, then moving it to the trash folder instead.
+You see the agent blocked from deleting a file, then moving it to the trash folder instead. The package alone: `pip install "git+https://github.com/wenormal/toolgate@v0.2.0"`.
 
 One call on the command line, and what it prints:
 
