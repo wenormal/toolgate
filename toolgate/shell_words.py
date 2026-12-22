@@ -70,6 +70,7 @@ def base_name(word: str) -> str:
 def program_index(words, strings: list[str]) -> int:
     """Step over assignments, keywords and wrappers to the program that runs."""
     index, count = 0, len(words)
+    as_user = "-u" in words  # looked up once: a line can repeat "runuser"
     while index < count:
         word = words[index]
         if word in KEYWORDS or ("=" in word and _ASSIGNMENT.match(word)):
@@ -78,7 +79,7 @@ def program_index(words, strings: list[str]) -> int:
         name = base_name(word)
         if name not in _WRAPPERS:
             break
-        if name == "watch" or (name == "runuser" and "-u" not in words):
+        if name == "watch" or (name == "runuser" and not as_user):
             break  # these hand a string to a shell
         after = skip_options(words, index + 1, name, strings)
         if name == "coproc" and words[after + 1 : after + 2] == ["{"]:

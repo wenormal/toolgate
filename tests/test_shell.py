@@ -197,6 +197,38 @@ def test_redirects(line, program, args, writes, overwrites, reads):
     assert (c.writes, c.overwrites, c.reads) == (writes, overwrites, reads)
 
 
+@pytest.mark.parametrize(
+    "line, program",
+    [
+        ("for x in a b; do echo $x; done > out.txt", "{}"),
+        ("{ echo a; echo b; } > out.txt", "{}"),
+        ("(echo a) > out.txt", "{}"),
+        ("while read l; do echo $l; done < in.txt > out.txt", "{}"),
+        ("if true; then echo a; fi > out.txt", "{}"),
+        ("case $x in a) echo b;; esac > out.txt", "{}"),
+        ("( (echo a) ) > out.txt", "{}"),
+        ("(true) > out.txt", ""),
+        ("{ :; } > out.txt", ""),
+        ("() > out.txt", ""),
+        ("(x=$(date)) > out.txt", ""),
+        ("(echo a); > out.txt", ""),
+        ("if a; then b; fi\n> out.txt", ""),
+        ("case x in a) > out.txt;; esac", ""),
+        ("case x in (a) > out.txt;; esac", ""),
+    ],
+)
+def test_a_redirect_on_a_group(line, program):
+    (c,) = [c for c in parse_commands(line) if c.writes]
+    assert (c.program, c.overwrites) == (program, ("out.txt",))
+
+
+@pytest.mark.parametrize("piece", ["! ", "runuser "])
+def test_long_runs_of_keywords_and_wrappers_stay_quick(piece):
+    start = time.process_time()
+    parse_commands(piece * 3000 + "[[ " * 8000 + "-u")
+    assert time.process_time() - start < 2
+
+
 def test_text_and_depth():
     commands = parse_commands("ls; sudo bash -c 'rm b' # note")
     assert [(c.text, c.depth) for c in commands] == [

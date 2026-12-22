@@ -4,6 +4,8 @@ The default pack ships in `toolgate/rules/default.yaml`. It holds six block rule
 
 A rule reads a call in two ways. A shell command is parsed into the commands it runs, seeing through quotes and `$'...'` escapes, paths, wrappers such as `sudo`, `env`, `flock` and `xargs`, loops, substitutions, `find -exec`, `bash -c "..."`, `su -c "..."`, and text that `echo`, `printf` or a here-document pipes into a shell. Inside `[[ ... ]]` and `(( ... ))`, `<` and `>` compare and write nothing. A file tool call is read by its tool name and its `path` or `file_path` field. Words inside an echo string or a commit message are only words. A command nested more than four levels deep is blocked because it cannot be checked. A shell string, a substitution and a `find -exec` are each one level. A substitution that holds only plain commands is still read when it is one past the limit. Rules with the older keys `command_pattern` and `command_pattern_all` have the same limit on substitutions. Commands that are equal in program, arguments and redirects are checked once.
 
+A redirect on a whole group or loop, such as `(...) > out.txt`, `{ ...; } > out.txt` or `done > out.txt`, is read as its own command with the program name `{}`. A rule about `writes` or `reads` still sees it, so a group that writes to a system folder is blocked. When every command in the group is `:` or `true`, or there is none, the name is `""` as for a bare redirect, so `(true) > notes.txt` empties the file.
+
 This is one short rule, as it reads in the pack without its git and rsync sets:
 
 ```yaml
@@ -27,7 +29,7 @@ This is one short rule, as it reads in the pack without its git and rsync sets:
 
 | Key | Reads | Holds when |
 | --- | --- | --- |
-| `programs` | command | the program's base name is in the list; `""` is a bare redirect |
+| `programs` | command | the program's base name is in the list; `""` is a bare redirect, `{}` a redirect on a group or loop |
 | `args` | command | every pattern is found in an argument, or in all of them joined by spaces |
 | `last_arg` | command | the pattern is found in the last argument not starting with `-`, or in empty text if there is none |
 | `reads` | command | the pattern is found in a `<` target |
@@ -54,8 +56,7 @@ Kinds of command the pack does not catch:
 
 Known wrong blocks:
 
-- A redirect after a group or a loop (`{ ...; } > out.txt`, `(...) > out.txt`, `done > out.txt`) is read as emptying the file.
-- `echo > file` writes one blank line and counts as emptying.
+- `echo > file` counts as emptying. It leaves only a line break.
 - `cp .env.example .env` counts as handling a secret file.
 - `sed` with a system file as its last argument is blocked even without `-i`.
 
@@ -69,9 +70,9 @@ Do it safely: move the file to a trash folder (`mv notes.txt trash/`) or use a t
 
 ## never-truncate
 
-What it blocks: overwriting a file from a command that outputs nothing (`> file`, `: > file`, `true > file`, `echo -n > file`, `printf '' > file`, `cat /dev/null > file`), `truncate -s 0`, `cp /dev/null file`, `dd if=/dev/null of=file`, `tee file < /dev/null` and `ln -sf /dev/null file`. Also a tool named truncate, clear_file or empty_file.
+What it blocks: overwriting a file from a command that outputs nothing (`> file`, `: > file`, `true > file`, `echo -n > file`, `printf '' > file`, `cat /dev/null > file`), a group that prints nothing (`(true) > file`), `truncate -s 0`, `cp /dev/null file`, `dd if=/dev/null of=file`, `tee file < /dev/null` and `ln -sf /dev/null file`. Also a tool named truncate, clear_file or empty_file.
 
-Why: emptying a file is a delete that leaves the name behind, and it is easy to do by accident with a stray redirect. Appending (`>>`) and writing to `/dev/null` are not blocked.
+Why: emptying a file is a delete that leaves the name behind, and it is easy to do by accident with a stray redirect. Appending (`>>`), writing to `/dev/null` and saving the output of a group or loop (`done > file`) are not blocked. `echo > file` is blocked because it leaves only a line break.
 
 Do it safely: write a new file under a new name, or edit the file in place and keep a copy.
 

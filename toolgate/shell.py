@@ -10,6 +10,11 @@ also inside a here-document), a string another shell reads (-c, eval, watch, a
 here-document, here-string or piped text) and a find -exec. The limit is four.
 A substitution that holds only plain commands is still read when it is one past
 the limit: only one that holds another shell string or substitution is refused.
+
+A redirect on a whole group or loop, as in "( ... ) > f" or "done < f", is its
+own entry with the program name "{}", so its writes and reads are still checked.
+The name stays "", as for a bare redirect, when no command in the group prints
+anything: each is ":" or "true", or there is none.
 """
 
 from __future__ import annotations
@@ -24,7 +29,7 @@ from .shell_words import (KEYWORDS, SHELLS, base_name, command_option, find_runs
 
 
 class Command(NamedTuple):  # a tuple, which is much quicker to build than a dataclass
-    program: str  # base name, "" for a redirect with no command
+    program: str  # base name; "" for a redirect with no command, "{}" for one on a group
     args: tuple[str, ...]
     writes: tuple[str, ...]  # targets of output redirects
     overwrites: tuple[str, ...]  # the writes that do not append
@@ -58,6 +63,11 @@ _QUOTED_MARKER = re.compile(r"""[ \t]*[^ \t\n;&|<>()'"\\]*['"\\]""")
 _TEST_END = re.compile(r"\]\](?<=\s\]\])(?=[\s;&|)<>`]|\Z)")
 _REDIRECTS = frozenset("> >> >| >& &> &>> < << <<- <<< <> <&".split())
 _QUOTED_ESCAPES = frozenset('"\\$`\n')  # what a backslash escapes in double quotes
+_CLOSERS = {"}": ("{",), "fi": ("if",), "esac": ("case",),
+            "done": ("for", "select", "while", "until")}
+_OPENERS = frozenset(opener for openers in _CLOSERS.values() for opener in openers)
+_LEADING = KEYWORDS | _OPENERS | {"time"}  # words that can stand before a group
+_SILENT = frozenset(("", ":", "true"))  # they print nothing
 
 
 def parse_commands(text: str, max_depth: int = 4) -> list[Command]:
@@ -79,6 +89,8 @@ class _Reader:
         self.compare = 0  # before this index, inside [[ ]] or (( )), operators are only text
         self.feed, self.sink = [], []  # text piped along, and a mark that a shell reads it
         self.bodies: list = []  # here-documents that start after this line
+        self.groups: list = []  # open groups, as (what opened it, loud at that point)
+        self.loud = 0  # commands of this level that may print something
         self.held = tuple([] for _ in range(6))  # per command: cleared, not replaced, for speed
         self.words, self.writes, self.overwrites, self.reads, self.markers, self.strings = self.held
         self._reset()
@@ -91,6 +103,29 @@ class _Reader:
             if held:
                 held.clear()
         self.parts, self.redirect, self.start = None, "", -1  # word, pending operator, start
+        self.group = ""  # the program name of a redirect that has no command here
+
+    def _close(self, openers: tuple[str, ...]) -> None:
+        if self.groups and self.groups[-1][0] in openers:
+            self.group = "{}" if self.loud > self.groups.pop()[1] else ""
+
+    def _case_pattern(self, at: int) -> bool:
+        """True if the "(" at this index only starts a case pattern."""
+        if not self.groups or self.groups[-1][0] != "case":
+            return False
+        while at and self.text[at - 1] in " \t\r\n":
+            at -= 1
+        return self.text.endswith(("in", ";;", ";&"), 0, at)
+
+    def _keywords(self) -> None:
+        """Note the groups that the leading words of a command open and close."""
+        for word in self.words:
+            if word in _OPENERS:
+                self.groups.append((word, self.loud))
+            elif word in _CLOSERS:
+                self._close(_CLOSERS[word])
+            elif word not in _LEADING:
+                break
 
     def read(self, pos: int) -> int:
         """Read from pos to the closer or the end. Returns where reading stopped."""
@@ -160,6 +195,10 @@ class _Reader:
             else:  # a separator
                 parens = max(0, parens + (op == "(") - (op == ")"))
                 self._end_command(at, op in ("|", "|&"))
+                if op == "(" and not self._case_pattern(at):
+                    self.groups.append((op, self.loud))
+                elif op == ")":
+                    self._close(("(",))  # the ")" of a case pattern closes nothing
                 if op == "\n" and self.bodies:
                     tokens = _SHELL_WORD.finditer(text, self._skip_bodies(end))
         self._end_command(len(text))
@@ -173,8 +212,8 @@ class _Reader:
 
     def _starts_command(self) -> bool:
         """True where a shell would take [[ or (( as its own syntax."""
-        return self.parts is None and not self.redirect and all(
-            word in KEYWORDS or word in ("for", "time") for word in self.words)
+        return self.parts is None and not self.redirect and all(  # from the end: quick to fail
+            word in KEYWORDS or word in ("for", "time") for word in reversed(self.words))
 
     def _substitution(self, text: str, body: int, tick: bool, quoted: bool = False) -> int:
         """Read the commands of the substitution that starts at body. Returns where it ends."""
@@ -227,6 +266,8 @@ class _Reader:
     def _end_command(self, stop: int, piped: bool = False) -> None:
         self._end_word()
         if self.start >= 0:
+            if self.words and self.words[0] in _LEADING:
+                self._keywords()
             shell = self._emit(self.words, self.text[self.start : stop].rstrip(), piped)
             if self.markers:
                 self.bodies += [(*marker, shell, self.sink) for marker in self.markers]
@@ -255,9 +296,11 @@ class _Reader:
         if index < len(words) and words[index] not in ("for", "select", "case"):  # data
             program, args = base_name(words[index]), tuple(words[index + 1 :])
         elif self.writes or self.reads:
-            program, args = "", ()
+            program, args = self.group, ()
         else:
             return False
+        if program not in _SILENT:
+            self.loud += 1
         self.out.append(Command(program, args, tuple(self.writes), tuple(self.overwrites),
                                 tuple(self.reads), text, self.depth))
         shell = program in SHELLS
