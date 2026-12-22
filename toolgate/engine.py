@@ -18,6 +18,7 @@ except ImportError:  # Python 3.10
     import sre_parse as _sre_p
 
 from .normalize import normalize, split_command
+from .shell import Command, NestedTooDeep, parse_commands
 from .types import INPUT_CAP, OVER_CAP_REASON, Decision, Rule, RuleLoadError
 
 # The keys of a match set. A set takes keys from one of these three groups only.
@@ -441,9 +442,47 @@ def _text_fields(call: dict) -> tuple[Any, dict]:
     return inp.get("command"), paths
 
 
-def _rule_matches(rule: Rule, command: str | None, segments: list[str], paths: list[str]) -> bool:
-    """True if the rule fires. Every key the rule names must hold."""
-    m = rule.match
+def _sets(match: dict) -> list[dict]:
+    """The sets of a match: those under any, or else the match itself."""
+    return match["any"] if "any" in match else [match]
+
+
+def _is_command_set(match: dict) -> bool:
+    return any(key in match for key in COMMAND_KEYS)
+
+
+def _needs_commands(rule: Rule) -> bool:
+    try:
+        return any(_is_command_set(m) for m in _sets(rule.match))
+    except Exception:  # a broken rule raises again when matched, and is handled there
+        return False
+
+
+def _found(pattern: str, texts) -> bool:
+    regex = _compile(pattern)
+    return any(regex.search(text) for text in texts)
+
+
+def _command_holds(m: dict, command: Command) -> bool:
+    """True if this one command satisfies every key of a command set."""
+    if "programs" in m and command.program not in m["programs"]:
+        return False
+    if "args" in m:
+        joined = " ".join(command.args)
+        for pattern in m["args"]:
+            if not (_found(pattern, command.args) or _found(pattern, (joined,))):
+                return False
+    if "last_arg" in m:
+        plain = [a for a in command.args if not a.startswith("-")]
+        if not _found(m["last_arg"], plain[-1:]):
+            return False
+    for key in ("reads", "writes", "overwrites"):
+        if key in m and not _found(m[key], getattr(command, key)):
+            return False
+    return True
+
+
+def _old_set_matches(m: dict, command: str | None, segments: list[str], paths: list[str]) -> bool:
     positive = False
 
     if "command_pattern" in m or "command_pattern_all" in m:
@@ -451,27 +490,52 @@ def _rule_matches(rule: Rule, command: str | None, segments: list[str], paths: l
         if command is None:
             return False
         pattern = m.get("command_pattern")
-        needed = list(m.get("command_pattern_all", ()))
+        needed = [_compile(p) for p in m.get("command_pattern_all", ())]
+        first = None if pattern is None else _compile(pattern)
         # The whole string first, then each segment on its own.
         for candidate in [command] + segments:
-            if pattern is not None and not re.search(pattern, candidate):
+            if first is not None and not first.search(candidate):
                 continue
-            if all(re.search(p, candidate) for p in needed):
+            if all(p.search(candidate) for p in needed):
                 break
         else:
             return False
 
     if "path_pattern" in m:
         positive = True
-        if not any(re.search(m["path_pattern"], p) for p in paths):
+        if not _found(m["path_pattern"], paths):
             return False
 
     if not positive:
         return False
     if "command_unless" in m and command is not None:
-        if re.search(m["command_unless"], command):
+        if _compile(m["command_unless"]).search(command):
             return False
     return True
+
+
+def _rule_matches(
+    rule: Rule,
+    tool: str,
+    command: str | None,
+    segments: list[str],
+    paths: list[str],
+    commands: list[Command] | None,
+) -> bool:
+    """True if the rule fires. One matching set is enough; a set needs all its keys."""
+    for m in _sets(rule.match):
+        if _is_command_set(m):
+            # No command field means no match. A command that was not parsed
+            # is None here and raises, so it never passes as a quiet rule.
+            if command is not None and any(_command_holds(m, c) for c in commands):
+                return True
+        elif any(key in m for key in FILE_KEYS):
+            named = "tool" not in m or _compile(m["tool"], re.IGNORECASE).search(tool)
+            if _found(m["path"], paths) and named:
+                return True
+        elif _old_set_matches(m, command, segments, paths):
+            return True
+    return False
 
 
 def decide(call: dict, rules: list[Rule], state: Any = None) -> Decision:
@@ -495,13 +559,30 @@ def decide(call: dict, rules: list[Rule], state: Any = None) -> Decision:
         return _over_cap(rules)
 
     segments = split_command(norm_command) if norm_command is not None else []
+    active = [r for r in rules if "*" in r.tools or tool in r.tools]
+
+    commands: list[Command] | None = None
+    parse_error: Exception | None = None
+    if norm_command is not None and any(_needs_commands(r) for r in active):
+        try:
+            commands = parse_commands(norm_command)
+        except NestedTooDeep:
+            unchecked = [r for r in active if _needs_commands(r)]
+            skipped = sum(1 for r in unchecked if r.action == "warn")
+            if skipped:
+                _log(f"toolgate: warning: input nested too deep; skipped {skipped} warn rule(s)")
+            if any(r.action == "block" for r in unchecked):
+                return Decision("block", "input-nesting", "nested too deep to check", None)
+            active = [r for r in active if not _needs_commands(r)]
+        except Exception as exc:  # charged below to each rule that needed the commands
+            parse_error = exc
 
     first_warn: Decision | None = None
-    for rule in rules:
-        if "*" not in rule.tools and tool not in rule.tools:
-            continue
+    for rule in active:
         try:
-            fired = _rule_matches(rule, norm_command, segments, norm_paths)
+            if parse_error is not None and _needs_commands(rule):
+                raise parse_error
+            fired = _rule_matches(rule, tool, norm_command, segments, norm_paths, commands)
         except Exception as exc:  # a broken rule must not read as allow
             kind = type(exc).__name__
             if rule.action == "block":
