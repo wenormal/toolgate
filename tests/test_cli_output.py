@@ -243,6 +243,7 @@ def test_bench_worst_case_inputs():
     assert list(inputs) == [
         "many short commands", "many pipes", "many backticks", "open parentheses",
         "one long word", "many home paths", "deep nesting", "many here-documents",
+        "spaced parentheses", "pipes and backticks",
     ]
     assert {len(text) for text in inputs.values()} == {49_999}
     assert 6_000 <= len(set(inputs["many short commands"].split(";"))) <= 7_000

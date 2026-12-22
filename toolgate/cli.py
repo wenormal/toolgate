@@ -244,6 +244,8 @@ def _worst_case_inputs(size: int) -> list[tuple[str, str]]:
         ("many home paths", fill("$HOME/ ")),
         ("deep nesting", fill("$(")),
         ("many here-documents", documents),
+        ("spaced parentheses", fill("( ")),
+        ("pipes and backticks", fill("|`")),
     ]
 
 
