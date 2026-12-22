@@ -85,7 +85,7 @@ rules:
         - programs: &readers [cat, tac, less, more, head, tail, bat, nl, cut, sort,
                               uniq, diff, cmp, strings, xxd, od, hexdump, base64,
                               source, ".", vim, vi, nano, view, gpg, open, code]
-          args: [&dot '^(?![\w-]*=[^ ]* )(?:-T|(?:.{0,999}[/=@<:])?)\.(?:env(?![\w.-]{0,99}\.(?:example|sample|template|dist)(?:;|$))(?:\.[\w.-]{1,99})?|netrc|pgpass|pypirc|git-credentials)(?=;[a-z]+=|$)']
+          args: [&dot '^(?![\w-]*=[^ ]* )(?:-[a-zA-Z]{0,9}T|(?:.{0,999}[/=@<:])?)\.(?:env(?![\w.-]{0,99}\.(?:example|sample|template|dist)(?:;|$))(?:\.[\w.-]{1,99})?|netrc|pgpass|pypirc|git-credentials)(?=;[a-z]+=|$)']
         - programs: *readers
           args: [&key '^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))(?=;[a-z]+=|$)']
         # the first word is a script or filter, so only the words after it are files
@@ -289,10 +289,10 @@ rules:
         - writes: &system '^(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:.{0,999}/)?\.git/)'
         # what a copy writes: the -t folder, else the last argument
         - programs: [cp, mv, install, ln]
-          target: '^(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:.{0,999}/)?\.git(?:/|$))'
+          target: &system_dir '^(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:.{0,999}/)?\.git(?:/|$))'
         # for these the last argument is what changes (-t means something else)
         - programs: [rsync, scp, truncate, patch]
-          last_arg: *system
+          last_arg: *system_dir
         # these change every file they name
         - programs: [touch]
           skip_values_of: [-r, --reference]

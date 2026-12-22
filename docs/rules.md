@@ -36,9 +36,9 @@ This is one short rule, as it reads in the pack without its git and rsync sets:
 | `args_text` | command | every pattern is found in all the arguments joined by spaces |
 | `first_arg` | command | the pattern is found in the first argument not starting with `-` |
 | `files` | command | the pattern is found in an argument not starting with `-` after the first one, for programs that take a pattern or script first; in any of them when the pattern is given as `-eKEY`, `--regexp=KEY`, `--expression=KEY`, `-fFILE` or `--file=FILE`, or in a `-e` or `-f` option that `skip_values_of` hides (for `jq` and `yq` only the long forms count) |
-| `target` | command | the pattern is found in what a copy or move writes: the folder given with `--target-directory` or `-t` when there is one, else the last plain argument. `-t` counts only for `cp`, `mv`, `ln` and `install`; in a cluster, the letters after one that takes a value (`S`, and for `install` also `o`, `g`, `m`) are that value |
+| `target` | command | the pattern is found in what a copy or move writes: the folder given with `--target-directory` (also shortened, as `--target`) or `-t` when there is one, else the last plain argument. `-t` counts only for `cp`, `mv`, `ln` and `install`; in a cluster, the letters after one that takes a value (`S`, and for `install` also `o`, `g`, `m`) are that value |
 | `without` | command | no pattern is found in any argument before `--`, leaving out the values that `skip_values_of` hides; needs another key that can match |
-| `skip_values_of` | command | not a test: the word after a named option, and the text after `=` of `--option=value`, are hidden from `args`, `args_text`, `first_arg`, `files`, `sources`, `target`, `last_arg` and `without`; it stops at `--`; needs another key that can match |
+| `skip_values_of` | command | not a test: the word after a named option (also after a cluster whose last letter is that option, as `-fde` for `-e`), and the text after `=` of `--option=value`, are hidden from `args`, `args_text`, `first_arg`, `files`, `sources`, `target`, `last_arg` and `without`; it stops at `--`; needs another key that can match |
 | `sources` | command | the pattern is found in an argument a copy or move reads: each plain one except the last, or every plain one when the target folder is named by an option, as for `target` |
 | `last_arg` | command | the pattern is found in the last argument not starting with `-`, or in empty text if there is none |
 | `reads` | command | the pattern is found in a `<` target |
@@ -49,41 +49,59 @@ This is one short rule, as it reads in the pack without its git and rsync sets:
 
 Options end at `--`. A plain argument is one that does not start with `-` before it, or any word after it.
 
-All command keys in a set must hold on the same command. Patterns are Python regular expressions. The loader refuses a pattern with a nested repeat, and `tests/test_regex_safety.py` times each one on long input. The shipped patterns are 200 characters at most.
+All command keys in a set must hold on the same command. Patterns are Python regular expressions. The loader refuses a pattern with a nested repeat, and `tests/test_regex_safety.py` times each one on long input. The shipped patterns are 300 characters at most.
 
 ## Limits
 
-Kinds of command the pack does not catch:
+Kinds of call the pack does not catch, each with one example:
 
-- Code handed to an interpreter, such as `python3 -c "..."`, `perl -e` or `node -e`. The code is not read.
-- Shell text that reaches a shell another way: `trap "..." EXIT`, `ssh host "..."`, `su` fed by a pipe, `sh <(echo ...)`, `> >(sh)`, `. /dev/stdin`, `xargs sh -c`, a shell other than `sh`, `bash`, `zsh`, `dash` and `ksh`, or a script file that is written and then run.
-- Text piped into a shell from a group (`( echo ... ) | sh`, `{ echo ...; } | sh`), from a program other than `echo`, `printf` or a here-document or here-string (`base64 -d | sh`, `curl ... | sh`), or changed on the way (`sed`, `tr`). A here-document is also missed when the shell is named on a line after its closing marker.
-- Wrappers that are not in the parser's list, such as `chrt`, `taskset` or `unshare`.
-- Anything known only when the command runs: variables (`d=$HOME/.ssh; ls "$d"`), globs (`cat .en?`), names piped into `xargs`, symlinks, and a `cd` followed by a relative path (`cd && find .`).
-- A secret inside a folder that is packed, copied or searched without naming it: `tar -czf app.tgz .` or `rg KEY .` can read a `.env` inside.
-- A file of search words or a script: `grep -f .env data.txt` passes.
-- A secret folder picked by name inside a `find`, such as `find . -path '*/.ssh/*' -exec cat {} +`.
-- Listing names without reading: `ls $HOME/.ssh`, or a list tool on the home folder.
-- Programs and file names that are not in a rule, such as `sort -o` writing a system file, or a secret kept under an unusual name.
-- A file tool whose name uses none of the words a rule looks for, such as `unlink_file` or `remove_dependency`.
+- A program other than a shell that does the harm: `python3 -c "import shutil; shutil.rmtree('build')"`, or `node -e "require('fs').rmSync('build',{recursive:true})"`. The code is not read.
+- A command run on another machine: `ssh user@example.com "rm -rf build"`.
+- A variable: `f=.env; cat "$f"`.
+- A glob: `cat .env*`.
+- Brace words: `{rm,-rf,x}`, or `cp .env{,.bak}`.
+- A name handed on by another program: `ls | xargs cat`.
+- A symlink: `cat notes`, where `notes` links to `.env`.
+- `cd` first and then a bare name: `cd /etc && tee hosts`.
+- A relative path that climbs out of the project is not resolved: `cp hosts ../../etc/hosts`.
+- Shell text that reaches a shell another way: `trap "rm -rf build" EXIT`, `echo "rm x" | su`, `sh <(echo rm x)`, `echo rm x > >(sh)`, `echo rm x | . /dev/stdin` or `echo x | xargs sh -c`.
+- Text piped into a shell from a group or from a program other than `echo`, `printf`, a here-document or a here-string: `(echo rm x) | sh`, `echo cm0geAo= | base64 -d | sh`, or changed on the way, as in `echo rn x | tr n m | sh`. A here-document is also missed when the shell is named on a line after its closing marker.
+- A shell other than `sh`, `bash`, `zsh`, `dash` and `ksh`: `echo "rm x" | fish`.
+- A script file that is written and then run: `echo "rm x" > s.sh; sh s.sh`.
+- A wrapper that is not in the parser's list: `taskset 1 rm x`.
+- A write tool with empty content: `write_file` with a path and `""` as content. Making an empty new file is ordinary work, and the gate cannot see whether the file exists.
+- Another way to empty a file: `sed -i 's/.*//' notes.txt`, or `dd if=/dev/zero of=notes.txt count=0`.
+- A secret inside a folder that is packed, copied or searched without naming it: `tar -czf app.tgz .` can pack a `.env` inside.
+- A file of search words or of names: `grep -f .env data.txt`, `rsync --files-from .env a/ b/`.
+- `find` running a program on what it found by name or path: `find . -name .env -exec cat {} +`.
+- Another program running a delete: `fd -e log -x rm`.
+- Listing names in a key folder without reading: `ls $HOME/.ssh`, or a list tool on the home folder.
+- A secret kept under an unusual name: `cat token.txt`.
+- A program that no rule names: `git rm -r src`, `git reset --hard`, `sort -o /etc/hosts a.txt`, `7z x a.7z -o/etc`.
+- Unpacking over the root, which names no system folder: `tar -xzf rootfs.tar.gz -C /`.
+- Moving `.git` away, or changing the folder itself: `mv .git old-git`, `chmod -R 000 .git`.
+- A home folder given to an option of `fd`: `fd --search-path $HOME notes`.
+- A file tool whose name uses none of the words a rule looks for: `unlink_file`.
+- A file tool that puts the path in a field that is not read: a glob tool with `{"pattern": "$HOME/**"}`.
 - A secret or protected path with more than 999 characters in front of the name, or a tool name with more than 99 before its telling word.
-- A relative path that climbs out of the project (`../../etc/hosts`) is not resolved.
 
 Known wrong blocks:
 
 - `echo > file` counts as emptying. It leaves only a line break.
 - A public certificate that ends in `.pem` counts as a secret: `openssl x509 -in cert.pem -text`, `cp cert.pem backup/`, `curl -O https://example.com/root.pem`.
 - A secret name that a command only writes or edits still counts: `sed -i 's/a/b/' .env`, `sort -o out.key in.txt`.
-- Option values are skipped only when the option is written on its own or as `--name=value`. In `curl -sSLo server.key https://example.com/` the name counts as read. In a cluster such as `git clean -fde -n` the `-n` is still read as a dry run.
+- A value written onto its option can count as a file: `curl -oserver.key https://example.com/`.
 - Only the one word after an option is skipped: the second name in `zip -r a.zip . -x .env '*.key'` counts.
 - A word that is not a file can look like one: the filter in `yq eval '.a.key' f.yaml`, or the value in `jq --arg name id.key '.x' f.json`.
-- Depth limits are not read: `find $HOME -maxdepth 1` and `tree -L 1 $HOME` count as scans.
+- Any other name that starts `.env.` counts as a secret, such as `cat .env.schema.json`.
+- Copying one `.git` folder onto another path named `.git` counts as a write: `cp -r .git ../backup/.git`.
+- Depth limits are not read: `find $HOME -maxdepth 1`, `tree -L 1 $HOME` and `fd -d 1 . $HOME` count as scans.
 - `rsync` with the home folder as the destination, as in `rsync -a dist/ $HOME/`, counts as a scan.
 - `rm --help` counts as a delete, and so does a tool such as `delete_from_list` when it has a path field.
 
 ## never-delete
 
-What it blocks: `rm`, `rmdir`, `unlink`, `shred`, `find ... -delete`, `find ... -exec rm`, `git clean` with force and `rsync` with a `--delete` option, including chained, wrapped, looped and `bash -c` forms. Force is `--force` or an `f` among the short flags. A dry run (`-n` or `--dry-run`) passes for both `git clean` and `rsync`. `clean` must be the git command itself, so `git push -f origin clean` passes.
+What it blocks: `rm`, `rmdir`, `unlink`, `shred`, `find ... -delete`, `find ... -exec rm`, `git clean` with force and `rsync` with a `--delete` option, `--del`, `--remove-source-files` or `--remove-sent-files`, including chained, wrapped, looped and `bash -c` forms. Force is `--force`, also shortened as far as `--f`, or an `f` among the short flags. The value of an option is not read as a flag, so the `-n` in `git clean -fde -n` or `rsync -a --delete -f -n a/ b/` is no dry run. A dry run (`-n` or `--dry-run`) passes for both `git clean` and `rsync`. `clean` must be the git command itself, so `git push -f origin clean` passes.
 
 A file tool with a path is blocked when its name counts as deleting:
 
@@ -98,7 +116,7 @@ Do it safely: move the file to a trash folder (`mv notes.txt trash/`) or use a t
 
 ## never-truncate
 
-What it blocks: overwriting a file from a command that outputs nothing (`> file`, `: > file`, `true > file`, `echo -n > file`, `printf '' > file`, `cat /dev/null > file`), a group that prints nothing (`(true) > file`), `truncate -s 0`, `cp /dev/null file`, `dd if=/dev/null of=file`, `tee file < /dev/null` and `ln -sf /dev/null file`. Also a tool named truncate, clear_file or empty_file.
+What it blocks: overwriting a file from a command that outputs nothing (`> file`, `: > file`, `true > file`, `echo -n > file`, `printf '' > file`, `cat /dev/null > file`), a group that prints nothing (`(true) > file`), `truncate -s 0`, `cp /dev/null file`, `dd if=/dev/null of=file`, `tee file < /dev/null`, `ln -sf /dev/null file`, and `sed` in place with the script `d` or `1,$d` (`sed -i d file`, `sed -i.bak '1,$d' file`, `sed -i '' d file`). A `d` with a line number or a pattern, as in `sed -i 3d file` or `sed -i '/^$/d' file`, passes. Also a tool named truncate, clear_file or empty_file.
 
 Why: emptying a file is a delete that leaves the name behind, and it is easy to do by accident with a stray redirect. Appending (`>>`), writing to `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty` or a `/dev/tcp` or `/dev/udp` address, and saving the output of a group or loop (`done > file`) are not blocked. `echo > file` is blocked because it leaves only a line break.
 
@@ -106,7 +124,7 @@ Do it safely: write a new file under a new name, or edit the file in place and k
 
 ## no-secret-file-read
 
-Secret files are `.env` (not `.env.example`, `.env.sample`, `.env.template` or `.env.dist`), private keys such as `id_rsa` (not the `.pub` file), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `credentials`, `credentials.json`, `secrets.json`, `secrets.yml`, `secrets.yaml` (also without the last `s` of `secrets`), files directly in a `secrets` folder with no dot in the name, `.netrc`, `.pgpass`, `.pypirc`, `.git-credentials`, `.kube/config` and `/etc/shadow`.
+Secret files are `.env` and names that start `.env.`, such as `.env.production.backup` or `.env.staging.dev` (not those that end in `.example`, `.sample`, `.template` or `.dist`), private keys such as `id_rsa` (not the `.pub` file), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `credentials`, `credentials.json`, `secrets.json`, `secrets.yml`, `secrets.yaml` (also without the last `s` of `secrets`), files directly in a `secrets` folder with no dot in the name, `.netrc`, `.pgpass`, `.pypirc`, `.git-credentials`, `.kube/config` and `/etc/shadow`.
 
 What it blocks, and which words count as files:
 
@@ -116,11 +134,14 @@ What it blocks, and which words count as files:
 | `sed`, `awk`, `perl`, `jq`, `yq` | the words after the script or filter | the script or filter |
 | `grep`, `egrep`, `fgrep`, `rg`, `ag` | the words after the search word; every word when `-e` or `--regexp` gives the search word | the search word, and values of `-A`, `-B`, `-C`, `-m` (all but `ag` also: `-e`, `--regexp`, `-g`, `--glob`, `-t`, `--type`, `--exclude`, `--exclude-dir`, `--include`) |
 | `openssl` | every argument | values of `-out`, `-keyout`, `-key`, `-cert`, `-inkey`, `-CAkey`, `-CAfile` |
-| `curl` | every argument, including `-d @file`, `-T file` and `-F name=@file` | values of `--cacert`, `--capath`, `--cert`, `--key`, `-E`, `-o`, `--output` |
+| `curl` | every argument, including `-d @file`, `-T file`, `-Tfile`, `-F name=@file;type=...`, `-H @file` and `-w @file` | values of `--cacert`, `--capath`, `--cert`, `--key`, `-E`, `-o`, `--output`, `-A`, `-X`, `-e`, `-u`, `-m`, `-x`, `-H`, `-w`, `--connect-timeout`, `--max-time`, `--retry`, `--user-agent`, `--request`, `--referer`, `--user`, `--proxy`, `--header`, `--write-out` |
 | `wget` | every argument | values of `--ca-certificate`, `--certificate`, `--private-key`, `-O`, `--output-document` |
 | `tar`, `gzip`, `bzip2`, `xz`, `7z`, `7za` | every argument | the value of `--exclude` |
 | `zip` | every argument | the value of `-x` or `--exclude` |
-| `cp`, `mv`, `ln`, `scp`, `rsync` | what comes before the last argument (every argument when `-t` or `--target-directory` names the target) | for `scp` the values of `-i`, `-F`, `-o`; for `rsync` of `-e`, `--rsh`, `--exclude` |
+| `cp`, `mv`, `ln`, `install`, `scp`, `rsync` | what comes before the last argument (every argument when `-t` or `--target-directory` names the target) | for `scp` the values of `-i`, `-F`, `-o`; for `rsync` of its filter, folder, size, limit and output options, such as `-e`, `-f`, `--exclude`, `--files-from`, `--password-file` and `-T` |
+| `dd` | the file after `if=` | `of=` |
+
+An option in these lists is also skipped as the last letter of a cluster, so `curl -sSLo server.key https://example.com/` passes.
 
 Also `<` from a secret file into any command, and a file tool whose name says read, open, view, cat, get or load with such a path.
 
@@ -154,9 +175,10 @@ Do it safely: name the single file you need that is not a secret, for example `l
 What it blocks: a scan of the whole home folder (`~`, `$HOME`, `${HOME}`, a home folder written out in full), of the folder that holds all home folders (`/home` and its macOS equivalent) or of `/`, each also with `/*` after it:
 
 - `find`, `du`, `rsync`, `tree`, `ncdu`, `zip` given it
-- `tar` packing it, also as `-C $HOME .` or `-C $HOME *`
+- `tar` packing it, also as `-C $HOME .`, `-C $HOME *` or `--directory=/ .`
+- `fd` and `fdfind` with it after the search word, as in `fd . $HOME`
 - `rg`, `ag`, recursive `grep` and `ls -R` run over it
-- a search, grep, glob or find tool pointed there
+- a search, grep, glob or find tool pointed there, also as `/**` and what follows it
 
 These do not count: a search word (`rg / routes.txt`), a `find` name or path test, the value of `--exclude`, unpacking into the folder (`tar -xzf node.tgz -C $HOME`) and packing one folder from it (`tar -czf b.tgz -C $HOME project`).
 
@@ -166,17 +188,20 @@ Do it safely: search inside the project folder (`grep -r token src`, `find . -na
 
 ## no-protected-write
 
-The protected places are `.git` internals and the system folders `/etc`, `/usr`, `/bin`, `/sbin`, `/boot`, `/lib`, `/lib64`, `/sys`, `/proc`, `/System` and `/Library`.
+The protected places are `.git` folders and what is in them and the system folders `/etc`, `/usr`, `/bin`, `/sbin`, `/boot`, `/lib`, `/lib64`, `/sys`, `/proc`, `/System` and `/Library`.
 
 What it blocks when the place is protected:
 
 - a redirect (`>`, `>>`) into it
-- `cp`, `mv`, `install`, `ln` writing to it: the folder given with `-t` or `--target-directory`, else the last argument
+- `cp`, `mv`, `install`, `ln` writing to it: the folder given with `-t` or `--target-directory`, else the last argument, also when that is `.git` itself (`mv x .git`)
 - `rsync`, `scp`, `truncate`, `patch`, and `sed` with `-i` or `--in-place`, with it as the last argument, and `dd` with `of=` there
+- `tar` unpacking into it with `-C` or `--directory`, and `unzip` with `-d`
 - `touch`, `mkdir`, `tee`, `chmod`, `chown` naming it anywhere (the file given with `--reference`, or with `-r` to `touch`, is only read)
-- downloads into a system folder: `curl` or `wget` with `-o`, `-O` or `--output`, `curl --output-dir`, and `wget -P` or `--directory-prefix`
+- downloads into it: `curl` or `wget` with `-o`, `-O` or `--output`, `curl --output-dir`, and `wget -P` or `--directory-prefix`
 - a file tool whose name says write, edit, create, patch, append, move or copy with such a path
 
-Why: edits to `.git` hooks or config change what runs on the next commit, and edits to system folders change the machine. Reading from these places is allowed: `cp /etc/hosts ./hosts.copy`, `sed -n 1p /etc/hosts` and `cat .git/config` stay quiet.
+A redirect, a file tool, `touch`, `mkdir`, `tee`, `chmod`, `chown`, `sed`, `dd` and a `curl` or `wget` download with `-o`, `-O` or `--output` count only a path inside `.git`, not `.git` itself.
+
+Why: edits to `.git` hooks or config change what runs on the next commit, and edits to system folders change the machine. Reading from these places is allowed: `tar -czf etc.tgz -C /etc nginx`, `cp -r .git ../copy`, `cp /etc/hosts ./hosts.copy`, `sed -n 1p /etc/hosts` and `cat .git/config` stay quiet.
 
 Do it safely: write inside the project folder and let a person copy the result into place.
