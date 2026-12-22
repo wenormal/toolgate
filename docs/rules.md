@@ -14,7 +14,7 @@ This is one short rule, as it reads in the pack without its git and rsync sets:
       - programs: [rm, rmdir, unlink, shred]
       - programs: [find]
         args: ['^-delete$']
-      - tool: '(?:delete|remove)'
+      - tool: '^.{0,99}(?:delete|remove)'
         path: '.'
   action: block
   message: Deleting files is blocked. Move the file to the trash folder instead.
@@ -47,6 +47,7 @@ Kinds of command the pack does not catch:
 - Listing names without reading: `ls $HOME/.ssh`, or a list tool on the home folder.
 - Programs and file names that are not in a rule, such as `sort -o` writing a system file, or a secret kept under an unusual name.
 - A file tool whose name uses none of the words a rule looks for.
+- A secret or protected path with more than 999 characters in front of the name, or a tool name with more than 99 before its telling word.
 
 Known wrong blocks:
 
