@@ -174,7 +174,7 @@ class _Reader:
     def _starts_command(self) -> bool:
         """True where a shell would take [[ or (( as its own syntax."""
         return self.parts is None and not self.redirect and all(
-            word in KEYWORDS or word == "for" for word in self.words)
+            word in KEYWORDS or word in ("for", "time") for word in self.words)
 
     def _substitution(self, text: str, body: int, tick: bool, quoted: bool = False) -> int:
         """Read the commands of the substitution that starts at body. Returns where it ends."""
@@ -242,8 +242,8 @@ class _Reader:
             body = self.text[pos : last.start() if last else None]
             if not quoted:
                 self._expand(body)
-            if shell or sink:
-                self._child(body).read(0)
+            if shell or sink:  # an unquoted body loses one level of backslashes on the way
+                self._child(body if quoted else _TICK_ESCAPE.sub(r"\1", body)).read(0)
             pos = last.end() + 1 if last else len(self.text)
         self.bodies = []
         return pos

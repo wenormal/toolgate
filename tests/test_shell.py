@@ -87,6 +87,67 @@ CASES = [
     ('git commit -m "$(cat <<EOF\nrm x\nEOF\n)"', ["cat", "git commit -m $(cat <<EOF\nrm x\nEOF\n)"]),
     ("cat <<< 'rm x'", ["cat"]),
     ("bash <<< 'rm x'", ["bash", "rm x"]),
+    # inside [[ ]] and (( )) the signs < and > compare
+    ("[[ $a > $b ]] && echo yes", ["[[ $a > $b ]]", "echo yes"]),
+    ("if [[ $a < $b && $c > d ]]; then rm x; fi", ["[[ $a < $b && $c > d ]]", "rm x"]),
+    ("[[ $x =~ ^(rm|mv)$ ]]", ["[[ $x =~ ^(rm|mv)$ ]]"]),
+    ("echo [[ ; rm x ]]", ["echo [[", "rm x ]]"]),
+    ("A=1 [[ ; rm x ]]", ["[[", "rm x ]]"]),
+    ("(( a > b ))", ["(( a > b ))"]),
+    ("(( $a > b )) && rm x", ["(( $a > b ))", "rm x"]),
+    ("(( $a > $(rm x) ))", ["rm x", "(( $a > $(rm x) ))"]),
+    ("for ((i=0; i<n; i++)); do ls; done", ["ls"]),
+    ('echo "$(( $a > 1 ))"', ["echo $(( $a > 1 ))"]),
+    ("((rm x); ls)", ["rm x", "ls"]),
+    ("time [[ $a > $b ]]", ["[[ $a > $b ]]"]),
+    ("(( x = 1 << $n ))\nrm x", ["(( x = 1 << $n ))", "rm x"]),
+    ("[ a \\> b ]", ["[ a > b ]"]),
+    # text piped into a shell
+    ("cat <<EOF | sh\nrm x\nEOF", ["cat", "sh", "rm x"]),
+    ("cat <<'EOF' | tee log | sudo bash\nrm x\nEOF", ["cat", "tee log", "bash", "rm x"]),
+    ('cat <<< "rm x" | sh', ["cat", "sh", "rm x"]),
+    ('echo "rm x" | sh', ["echo rm x", "sh", "rm x"]),
+    ('echo -e "ls\\nrm x" | bash -s', ["echo -e ls\\nrm x", "bash -s", "ls", "rm x"]),
+    ('printf "rm x\\n" | bash', ["printf rm x\\n", "bash", "rm x"]),
+    ("printf '%s\\n' 'rm a' 'mv b' | sh", ["printf %s\\n rm a mv b", "sh", "rm a", "mv b"]),
+    ('echo "rm x" | cat', ["echo rm x", "cat"]),
+    ('echo "rm x" | sh run.sh', ["echo rm x", "sh run.sh"]),
+    ('echo "rm x" || sh', ["echo rm x", "sh"]),
+    ('echo "rm x"; sh', ["echo rm x", "sh"]),
+    # what an unquoted here-document runs
+    ("cat <<EOF\n$(rm x)\nEOF", ["cat", "rm x"]),
+    ("cat <<EOF\nsay `rm x` now\nEOF", ["cat", "rm x"]),
+    ("cat <<'EOF'\n$(rm x)\nEOF", ["cat"]),
+    ("bash <<EOF\n\\$(rm x)\nEOF", ["bash", "rm x", "$(rm x)"]),
+    ("cat <<E\\OF\n`rm x`\nEOF", ["cat"]),
+    ("cat <<EOF\n\\$(rm x) $((1 > 0)) a > b\nEOF", ["cat"]),
+    # su and more wrappers
+    ('su -c "rm x"', ["su -c rm x", "rm x"]),
+    ("su - deploy -lc 'rm x'", ["su - deploy -lc rm x", "rm x"]),
+    ("su deploy", ["su deploy"]),
+    ("flock /tmp/lock rm x", ["rm x"]),
+    ("flock -w 5 /tmp/lock -c 'rm x'", ["flock -w 5 /tmp/lock -c rm x", "rm x"]),
+    ("flock /tmp/lock", ["flock /tmp/lock"]),
+    ("coproc rm x", ["rm x"]),
+    ("coproc NAME { rm x; }", ["rm x"]),
+    ("setsid -f rm x", ["rm x"]),
+    ("chroot /mnt rm x", ["rm x"]),
+    ("chroot /mnt", ["chroot /mnt"]),
+    ("watch -n 1 rm x", ["watch -n 1 rm x", "rm x"]),
+    ("watch 'ls; rm x'", ["watch ls; rm x", "ls", "rm x"]),
+    ("pkexec --user deploy rm x", ["rm x"]),
+    ("runuser -u deploy -- rm x", ["rm x"]),
+    ("gosu deploy rm x", ["rm x"]),
+    # $'...' escapes
+    ("$'\\x72m' notes.txt", ["rm notes.txt"]),
+    ("$'\\162\\155' x", ["rm x"]),
+    ("$'r\\u006d' x", ["rm x"]),
+    ("$'rm\\0zz' x", ["rm x"]),
+    ("echo $'a\\'b'; rm x", ["echo a'b", "rm x"]),
+    ("echo '\\x72m'", ["echo \\x72m"]),
+    # nested backticks
+    ("echo `echo \\`rm x\\``", ["rm x", "echo `rm x`", "echo `echo \\`rm x\\``"]),
+    ('echo "`echo \\"rm x\\"`"', ["echo rm x", 'echo `echo \\"rm x\\"`']),
     # comments
     ("ls # rm x", ["ls"]),
     ("ls # it's\nrm x", ["ls", "rm x"]),
@@ -124,6 +185,8 @@ REDIRECTS = [
     ("x >& log >&2 2>&- <&0", "x", (), ("log",), ("log",), ()),
     ('echo "2">"a b"', "echo", ("2",), ("a b",), ("a b",), ()),
     ("sudo >out rm x", "rm", ("x",), ("out",), ("out",), ()),
+    ("[[ -n $a ]] > f", "[[", ("-n", "$a", "]]"), ("f",), ("f",), ()),
+    ("(( a > b )) > f", "(( a > b ))", (), ("f",), ("f",), ()),
 ]
 
 
@@ -147,12 +210,41 @@ def test_text_and_depth():
 @pytest.mark.parametrize(
     "line",
     [
+        "[[ $a > $b ]] && echo yes",
+        "(( a > b ))",
+        "(( $a > $b || $c < 2 ))",
+        "echo $(( $a > 1 ))",
+        "[ a \\> b ]",
+    ],
+)
+def test_comparing_writes_and_reads_no_file(line):
+    assert all(not c.writes and not c.reads for c in parse_commands(line))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "eval eval eval eval echo $(date)",
+        "eval eval eval eval echo `date`",
+        "$($($($($(rm x)))))",
+    ],
+)
+def test_a_plain_substitution_one_past_the_limit_is_read(line):
+    assert max(c.depth for c in parse_commands(line)) == 5
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "eval eval eval eval echo $(echo $(date))",
+        "eval eval eval eval echo `echo $(date)`",
+        "eval eval eval eval echo $(eval ls)",
         "eval eval eval eval eval rm x",
         "$($($($($($(rm x))))))",
         "find -exec find -exec eval eval eval rm x \\;",
         "$(" * 20000,
     ],
-    ids=["eval", "substitution", "find", "many"],
+    ids=["leaf-holds-sub", "leaf-tick-holds-sub", "leaf-holds-eval", "eval", "substitution", "find", "many"],
 )
 def test_five_levels_is_too_deep(line):
     with pytest.raises(NestedTooDeep):
@@ -177,6 +269,13 @@ def test_odd_input_does_not_raise(piece):
 def test_plain_ascii_is_returned_as_is():
     line = "rm -rf build"
     assert normalize(line) is line
+
+
+@pytest.mark.parametrize("piece", ["((", "[[;", "[[ a ]];", "`", "$'", "<<a;", "echo a|"])
+def test_repeated_openers_stay_quick(piece):
+    start = time.process_time()
+    parse_commands((piece * 49999)[:49999])
+    assert time.process_time() - start < 2
 
 
 def test_a_long_line_is_quick():
