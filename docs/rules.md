@@ -74,7 +74,7 @@ Do it safely: write a new file under a new name, or edit the file in place and k
 
 ## no-secret-file-read
 
-What it blocks: reader, copy and search commands given a secret file, `<` from one, and a file tool whose name says read, open, view, cat, get or load with its path. Secret files are `.env` (not `.env.example`, `.env.sample`, `.env.template` or `.env.dist`), private keys such as `id_rsa` (not the `.pub` file), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `credentials`, `credentials.json`, `secrets.json`, `secrets.yml`, files directly in a `secrets` folder with no dot in the name, `.netrc`, `.pgpass`, `.pypirc`, `.git-credentials`, `.kube/config` and `/etc/shadow`. For `grep` and `rg` only the last argument counts, so searching for the text `.env` stays quiet.
+What it blocks: reader, copy and search commands given a secret file, `<` from one, and a file tool whose name says read, open, view, cat, get or load with its path. Secret files are `.env` (not `.env.example`, `.env.sample`, `.env.template` or `.env.dist`), private keys such as `id_rsa` (not the `.pub` file), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `credentials`, `credentials.json`, `secrets.json`, `secrets.yml`, files directly in a `secrets` folder with no dot in the name, `.netrc`, `.pgpass`, `.pypirc`, `.kube/config` and `/etc/shadow`. For `grep` and `rg` only the last argument counts, so searching for the text `.env` stays quiet.
 
 Why: anything an agent reads goes into its context and from there into logs, transcripts and other tool calls. A secret read once can leak many ways.
 

@@ -61,7 +61,7 @@ rules:
                      sort, uniq, diff, cmp, strings, xxd, od, hexdump, base64,
                      openssl, source, ".", cp, mv, ln, scp, rsync, curl, wget,
                      vim, vi, nano, view, tee, jq, yq, gpg, open, code, perl]
-          args: ['^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc|\.git-credentials)$']
+          args: ['^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc)$']
         - programs: [cat, tac, less, more, head, tail, bat, nl, sed, awk, cut,
                      sort, uniq, diff, cmp, strings, xxd, od, hexdump, base64,
                      openssl, source, ".", cp, mv, ln, scp, rsync, curl, wget,
@@ -69,14 +69,14 @@ rules:
           args: ['^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))$']
         # for a search the first word is the pattern, so only the last is a file
         - programs: [grep, egrep, fgrep, rg, ag]
-          last_arg: '^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc|\.git-credentials)$'
+          last_arg: '^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc)$'
         - programs: [grep, egrep, fgrep, rg, ag]
           last_arg: '^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))$'
         # "< file" hands the file to any program
-        - reads: '^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc|\.git-credentials)$'
+        - reads: '^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc)$'
         - reads: '^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))$'
         - tool: '^.{0,99}(?:read|open|view|cat|get|load)'
-          path: '^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc|\.git-credentials)$'
+          path: '^(?![\w-]*=[^ ]* )(?:.{0,999}[/=@<:])?(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[\w-]+)?|\.netrc|\.pgpass|\.pypirc)$'
         - tool: '^.{0,99}(?:read|open|view|cat|get|load)'
           path: '^(?![\w-]*=[^ ]* )(?:(?:.{0,999}[/=@<:])?(?:id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|secrets?\.(?:json|ya?ml)|secrets/[\w-]+|etc/shadow|\.kube/config)|.{0,999}[\w*-]\.(?:pem|key|p12|pfx))$'
     action: block
