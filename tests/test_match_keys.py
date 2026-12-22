@@ -44,7 +44,7 @@ def file_call(tool, path, field="file_path"):
         ({"programs": [""]}, "> out.txt", "echo hi > out.txt"),
         ({"args": ["^-delete$"]}, "find . -delete", "find . -name x-delete"),
         ({"args": ["^-r$", "^-f$"]}, "rm -r -f x", "rm -r x"),
-        ({"args": ["^push --force$"]}, "git push --force", "git push origin --force"),
+        ({"args_text": ["^push --force$"]}, "git push --force", "git push origin --force"),
         ({"last_arg": "^/$"}, "cp -r src / -v", "cp / dest"),
         ({"reads": "secret"}, "sort < secret.txt", "cat secret.txt"),
         ({"writes": "log"}, "date >> run.log", "date < run.log"),
@@ -300,3 +300,75 @@ PACK = load_rules(Path(__file__).resolve().parent.parent / "toolgate" / "rules" 
 )
 def test_default_pack_on_everyday_lines(line, rule_id):
     assert decide(bash(line), PACK).rule_id == rule_id
+
+
+@pytest.mark.parametrize(
+    "match, fire, quiet",
+    [
+        ({"args": ["^a b$"]}, "x 'a b'", "x a b"),
+        ({"args_text": ["a b", "^x"]}, "p x a b", "p x b a"),
+        ({"first_arg": "^clean$"}, "git -q clean -f", "git log clean"),
+        ({"first_arg": "^$"}, "git ''", "git -q"),
+        ({"files": "env"}, "grep KEY .env", "grep env notes"),
+        ({"files": "env"}, "grep -eKEY .env", "grep -e .env notes"),
+        ({"files": "env"}, "grep --regexp=KEY .env", "sed s/env/x/ notes"),
+        ({"files": "env"}, "grep --file=pats .env", "awk /env/ notes"),
+        ({"files": "env"}, "grep -fpats .env", "jq -ec .env data.json"),
+        ({"files": "env", "skip_values_of": ["-e"]}, "grep -e KEY .env", "grep -e .env notes"),
+        ({"target": "^/etc"}, "cp a /etc/x", "cp /etc/x a"),
+        ({"target": "^/etc"}, "cp -t /etc a b", "cp -t out /etc/x"),
+        ({"target": "^/etc"}, "mv -vt/etc a", "mv -vtout /etc/x"),
+        ({"target": "^/etc"}, "cp --target-directory=/etc a", "cp --target-directory=out /etc/x"),
+        ({"target": "^/etc"}, "cp --target-directory /etc a", "cp --target-directory out /etc/x"),
+        ({"target": "^/etc"}, "cp a /tmp/../etc/x", "cp /etc/x /tmp/a -v"),
+        ({"args": ["^-f$"], "without": ["^--dry-run$", "^-n$"]}, "rm -f x", "rm -f -n x"),
+        ({"args": ["secret"], "skip_values_of": ["-m"]}, "git add secret", "git commit -m secret"),
+        ({"args": ["secret"], "skip_values_of": ["--msg"]}, "p --msg x secret", "p --msg=secret"),
+        ({"args_text": ["secret"], "skip_values_of": ["-m"]}, "p secret", "p -m secret"),
+        ({"first_arg": "^clean$", "skip_values_of": ["-C"]}, "git -C d clean", "git -C clean log"),
+        ({"sources": "env", "skip_values_of": ["--suffix"]}, "cp .env b", "cp a b --suffix .env"),
+        ({"last_arg": "env", "skip_values_of": ["-x"]}, "p .env -x a", "p a -x .env"),
+        ({"target": "etc", "skip_values_of": ["-t"]}, "cp a etc", "cp -t etc a"),
+        ({"writes": "^/etc"}, "date >> //etc/x", "date >> etc/x"),
+    ],
+)
+def test_keys_that_know_what_a_word_is(tmp_path, match, fire, quiet):
+    rules = one(tmp_path, match)
+    assert decide(bash(fire), rules).decision == "block"
+    assert decide(bash(quiet), rules).decision == "allow"
+
+
+@pytest.mark.parametrize(
+    "match, key",
+    [
+        ({"args_text": "x"}, "args_text"),
+        ({"args_text": ["(a+)+"]}, "args_text"),
+        ({"first_arg": ["x"]}, "first_arg"),
+        ({"first_arg": "(oops"}, "first_arg"),
+        ({"files": 1}, "files"),
+        ({"files": "(a+)+"}, "files"),
+        ({"target": ["x"]}, "target"),
+        ({"target": "(a+)+"}, "target"),
+        ({"programs": ["rm"], "without": "x"}, "without"),
+        ({"programs": ["rm"], "without": ["(a+)+"]}, "without"),
+        ({"programs": ["rm"], "skip_values_of": "-m"}, "skip_values_of"),
+        ({"programs": ["rm"], "skip_values_of": []}, "skip_values_of"),
+        ({"programs": ["rm"], "skip_values_of": ["m"]}, "skip_values_of"),
+        ({"programs": ["rm"], "skip_values_of": [1]}, "skip_values_of"),
+        ({"without": ["x"]}, "without"),
+        ({"skip_values_of": ["-m"]}, "skip_values_of"),
+        ({"without": ["x"], "skip_values_of": ["-m"]}, "without"),
+        ({"files": "x", "path": "x"}, "files"),
+    ],
+)
+def test_new_keys_load_errors_name_the_key(tmp_path, match, key):
+    with pytest.raises(RuleLoadError) as info:
+        one(tmp_path, match)
+    assert key in info.value.reason
+
+
+@pytest.mark.parametrize("field", ["path", "file_path", "filepath", "filename", "file"])
+def test_every_path_field_is_folded(tmp_path, field):
+    rules = one(tmp_path, {"path": "^/etc/"})
+    assert decide(file_call("Write", "//etc/hosts", field), rules).decision == "block"
+    assert decide(file_call("Write", "/etc/../tmp/hosts", field), rules).decision == "allow"

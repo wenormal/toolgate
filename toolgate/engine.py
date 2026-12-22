@@ -22,7 +22,10 @@ from .shell import Command, NestedTooDeep, parse_commands
 from .types import INPUT_CAP, OVER_CAP_REASON, Decision, Rule, RuleLoadError
 
 # The keys of a match set. A set takes keys from one of these three groups only.
-COMMAND_KEYS = ("programs", "args", "sources", "last_arg", "reads", "writes", "overwrites")
+COMMAND_KEYS = ("programs", "args", "args_text", "first_arg", "files", "target", "without",
+                "skip_values_of", "sources", "last_arg", "reads", "writes", "overwrites")
+# These only narrow a set, so a set needs some other key beside them.
+_NARROWING_KEYS = ("without", "skip_values_of")
 FILE_KEYS = ("path", "tool")
 OLD_KEYS = ("command_pattern", "command_pattern_all", "path_pattern", "command_unless")
 MATCH_KEYS = COMMAND_KEYS + FILE_KEYS + OLD_KEYS
@@ -313,6 +316,10 @@ def _check_set(file, rule_id, match: dict, number: int | None = None) -> None:
         )
     if "tool" in match and "path" not in match:
         raise RuleLoadError(file, rule_id, f"{prefix} tool needs the key path beside it")
+    if all(key in _NARROWING_KEYS for key in match):
+        raise RuleLoadError(
+            file, rule_id, f"{prefix} {', '.join(match)}: needs a key that can match beside it"
+        )
 
     for key, value in match.items():
         label = f"{prefix} {key}"
@@ -320,7 +327,11 @@ def _check_set(file, rule_id, match: dict, number: int | None = None) -> None:
             _check_list(file, rule_id, label, value)
             if not all(isinstance(item, str) for item in value):
                 raise RuleLoadError(file, rule_id, f"{label} must hold program names as strings")
-        elif key in ("args", "command_pattern_all"):
+        elif key == "skip_values_of":
+            _check_list(file, rule_id, label, value)
+            if not all(isinstance(item, str) and item.startswith("-") for item in value):
+                raise RuleLoadError(file, rule_id, f"{label} must hold option names such as -m")
+        elif key in ("args", "args_text", "without", "command_pattern_all"):
             _check_list(file, rule_id, label, value)
             for item in value:
                 _check_pattern(file, rule_id, label, item)
@@ -426,20 +437,47 @@ def load_rules(path) -> list[Rule]:
 # Decision
 # ---------------------------------------------------------------------------
 
-PATH_FIELDS = ("path", "file_path")
+# The input fields that are read. Every one that is present is checked.
+COMMAND_FIELDS = ("command", "cmd")
+PATH_FIELDS = ("path", "file_path", "filepath", "filename", "file")
+FIELDS = COMMAND_FIELDS + PATH_FIELDS
 
 
 def _log(line: str) -> None:
     print(line, file=sys.stderr)
 
 
-def _text_fields(call: dict) -> tuple[Any, dict]:
-    """Return (command, {field: path}) from a tool call, raw and unchecked."""
-    inp = call.get("input")
+def _as_text(value: Any) -> Any:
+    """A path-like object counts as its text. Anything else stays as it is."""
+    if isinstance(value, os.PathLike):
+        try:
+            return os.fspath(value)
+        except Exception:  # left as it is, so the call reads as malformed
+            return value
+    return value
+
+
+def _text_fields(inp: Any) -> tuple[list, list]:
+    """Return (commands, paths) from the input of a tool call, unchecked."""
     if not isinstance(inp, dict):
-        inp = {}
-    paths = {k: inp[k] for k in PATH_FIELDS if inp.get(k) is not None}
-    return inp.get("command"), paths
+        return [], []
+    commands, paths = (
+        [_as_text(inp[k]) for k in names if inp.get(k) is not None]
+        for names in (COMMAND_FIELDS, PATH_FIELDS)
+    )
+    return commands, paths
+
+
+def _readings(text: str) -> tuple[str, ...]:
+    """The text with lookalikes folded, and the original too when that changed it."""
+    folded = normalize(text)
+    return (folded,) if folded == text else (folded, text)
+
+
+def _fold_path(text: str) -> str:
+    """Fold ".", ".." and repeated slashes, leaving one leading slash at most."""
+    folded = os.path.normpath(text)
+    return "/" + folded.lstrip("/") if folded.startswith("//") else folded
 
 
 def _sets(match: dict) -> list[dict]:
@@ -488,8 +526,45 @@ def _found(pattern: str, texts) -> bool:
     return any(regex.search(text) for text in texts)
 
 
+@functools.lru_cache(maxsize=1024)  # many sets look at the same words
+def _spellings(words: tuple[str, ...]) -> tuple[str, ...]:
+    """The words, then the folded path form of each one that differs from it."""
+    folded = tuple(f for w in words if "/" in w and (f := _fold_path(w)) != w)
+    return words + folded
+
+
+@functools.lru_cache(maxsize=1024)
+def _joined(words: tuple[str, ...]) -> tuple[str, ...]:
+    """All the words joined by spaces, as written and with each path folded."""
+    text = " ".join(words)
+    folded = " ".join(_fold_path(w) if "/" in w else w for w in words)
+    return (text,) if folded == text else (text, folded)
+
+
 # -t, alone or in a cluster such as -vt, or --target-directory, with or without its value.
 _TARGET_FIRST = re.compile(r"-[a-zA-Z]*t|--target-directory(?:=|$)")
+_TARGET_OPTION = re.compile(r"-[a-su-zA-Z]*t|--target-directory(?:=|$)")  # stops at the first t
+# The option that hands a search or script program its pattern.
+_PATTERN_OPTION = re.compile(r"-[a-zA-Z]*?[ef]|--(?:regexp|expression|file)(?:=|$)")
+
+
+def _kept(args: tuple[str, ...], options: list[str]) -> list:
+    """The arguments, with None in place of each value of the named options."""
+    kept: list = []
+    value = False
+    for word in args:
+        if value:
+            kept.append(None)
+            value = False
+            continue
+        if word in options:
+            value = True
+        elif word.startswith("--"):
+            name, joined, _ = word.partition("=")
+            if joined and name in options:
+                word = name + "="
+        kept.append(word)
+    return kept
 
 
 def _sources(args: tuple[str, ...]) -> list[str]:
@@ -499,24 +574,70 @@ def _sources(args: tuple[str, ...]) -> list[str]:
     return plain if any(map(_TARGET_FIRST.match, args)) else plain[:-1]
 
 
+def _targets(kept) -> list[str]:
+    """What a copy or move writes: the folder named by an option, else the last
+    plain argument. kept holds None where a value is not to be looked at."""
+    found: list = []
+    named = False
+    for index, word in enumerate(kept):
+        if word is None or not (option := _TARGET_OPTION.match(word)):
+            continue
+        named = True
+        if word[option.end() :]:
+            found.append(word[option.end() :])
+        elif not word.endswith("="):
+            found += kept[index + 1 : index + 2]
+    if not named:
+        found = [w for w in kept if w is not None and not w.startswith("-")][-1:]
+    return [w for w in found if w is not None]
+
+
+def _files(program: str, words: tuple[str, ...], skipped) -> list[str]:
+    """The plain arguments that name files, for a program whose first plain word is
+    a pattern or script. When an option holds the pattern, they all name files."""
+    plain = [a for a in words if not a.startswith("-")]
+    for word in words:
+        option = _PATTERN_OPTION.match(word)
+        if not option or (program in ("jq", "yq") and not word.startswith("--")):
+            continue  # for jq and yq, -e and -f do not take the filter this way
+        if word[option.end() :] or option[0].endswith("=") or word in skipped:
+            return plain
+    return plain[1:]
+
+
 def _command_holds(m: dict, command: Command) -> bool:
     """True if this one command satisfies every key of a command set."""
     if "programs" in m and command.program not in m["programs"]:
         return False
-    if "args" in m:
-        joined = " ".join(command.args)
-        for pattern in m["args"]:
-            if not (_found(pattern, command.args) or _found(pattern, (joined,))):
-                return False
-    if "sources" in m and not _found(m["sources"], _sources(command.args)):
+    args = command.args
+    if "without" in m and any(_found(p, _spellings(args)) for p in m["without"]):
+        return False
+    skipped = m.get("skip_values_of", ())
+    kept = _kept(args, skipped) if skipped else args
+    words = tuple(w for w in kept if w is not None) if skipped else args
+    if "args" in m and not all(_found(p, _spellings(words)) for p in m["args"]):
+        return False
+    if "args_text" in m and not all(_found(p, _joined(words)) for p in m["args_text"]):
+        return False
+    if "first_arg" in m:
+        first = next((a for a in words if not a.startswith("-")), None)
+        if first is None or not _found(m["first_arg"], _spellings((first,))):
+            return False
+    if "files" in m:
+        files = _files(command.program, words, skipped)
+        if not _found(m["files"], _spellings(tuple(files))):
+            return False
+    if "target" in m and not _found(m["target"], _spellings(tuple(_targets(kept)))):
+        return False
+    if "sources" in m and not _found(m["sources"], _spellings(tuple(_sources(words)))):
         return False
     if "last_arg" in m:
-        plain = [a for a in command.args if not a.startswith("-")]
+        plain = [a for a in words if not a.startswith("-")]
         # A command with no plain argument has an empty last argument.
-        if not _found(m["last_arg"], plain[-1:] or [""]):
+        if not _found(m["last_arg"], _spellings(tuple(plain[-1:])) or ("",)):
             return False
     for key in ("reads", "writes", "overwrites"):
-        if key in m and not _found(m[key], getattr(command, key)):
+        if key in m and not _found(m[key], _spellings(getattr(command, key))):
             return False
     return True
 
@@ -556,8 +677,8 @@ def _old_set_matches(m: dict, command: str | None, segments: list[str], paths: l
 def _rule_matches(
     rule: Rule,
     tool: str,
-    command: str | None,
-    segments: list[str],
+    texts: list[str],
+    segments: list[list[str]],
     paths: list[str],
     commands: dict[str, list[Command]] | None,
 ) -> bool:
@@ -566,7 +687,7 @@ def _rule_matches(
         if _is_command_set(m):
             # No command field means no match. A command that was not parsed
             # is None here and raises, so it never passes as a quiet rule.
-            if command is None:
+            if not texts:
                 continue
             if "programs" in m:  # look only at the programs the set names
                 groups = [commands.get(name, ()) for name in m["programs"]]
@@ -578,7 +699,11 @@ def _rule_matches(
             named = "tool" not in m or _compile(m["tool"], re.IGNORECASE).search(tool)
             if _found(m["path"], paths) and named:
                 return True
-        elif _old_set_matches(m, command, segments, paths):
+        # A set of the older keys fires on either reading of the command.
+        elif any(
+            _old_set_matches(m, text, parts, paths)
+            for text, parts in zip(texts or [None], segments or [[]])
+        ):
             return True
     return False
 
@@ -586,10 +711,15 @@ def _rule_matches(
 def decide(call: dict, rules: list[Rule], state: Any = None) -> Decision:
     """Decide allow, warn or block for one tool call. Never raises on a bad call or a bad rule."""
     tool = call.get("tool") if isinstance(call, dict) else None
-    command, raw_paths = _text_fields(call) if isinstance(call, dict) else (None, {})
+    inp = call.get("input") if isinstance(call, dict) else None
+    raw_commands, raw_paths = _text_fields(inp)
 
-    values = ([command] if command is not None else []) + list(raw_paths.values())
-    if not isinstance(tool, str) or not all(isinstance(v, str) for v in values):
+    values = raw_commands + raw_paths
+    if (
+        not isinstance(tool, str)
+        or not (inp is None or isinstance(inp, dict))
+        or not all(isinstance(v, str) for v in values)
+    ):
         return Decision("block", "input-invalid", "tool call is malformed, blocked to be safe", None)
 
     if any(len(v) > INPUT_CAP for v in values):
@@ -597,37 +727,35 @@ def decide(call: dict, rules: list[Rule], state: Any = None) -> Decision:
 
     # What could not be prepared, as (which rules needed it, what went wrong).
     failed: list[tuple] = []
-    norm_command: str | None = None
-    norm_paths: list[str] = []
+    texts: list[str] = []  # each command, as folded and as written
+    paths: list[str] = []
     try:
-        norm_command = normalize(command) if command is not None else None
+        texts = list(dict.fromkeys(t for v in raw_commands for t in _readings(v)))
     except Exception as exc:
         failed.append((_needs_command_text, exc))
     try:
-        norm_paths = [os.path.normpath(normalize(v)) for v in raw_paths.values() if v]
+        paths = list(dict.fromkeys(_fold_path(t) for v in raw_paths if v for t in _readings(v)))
     except Exception as exc:
         failed.append((_needs_paths, exc))
     # NFKC can expand text, so the cap is checked again after folding.
-    if (norm_command is not None and len(norm_command) > INPUT_CAP) or any(
-        len(p) > INPUT_CAP for p in norm_paths
-    ):
+    if any(len(v) > INPUT_CAP for v in texts + paths):
         return _over_cap(rules)
 
     active = [r for r in rules if "*" in r.tools or tool in r.tools]
 
-    segments: list[str] = []
+    segments: list[list[str]] = [[] for _ in texts]
     commands: dict[str, list[Command]] | None = None
     too_deep = []  # tests for the rules whose text is nested too deep to prepare
-    if norm_command is not None and any(_needs_segments(r) for r in active):
+    if texts and any(_needs_segments(r) for r in active):
         try:
-            segments = split_command(norm_command)
+            segments = [split_command(text) for text in texts]
         except NestedTooDeep:
             too_deep.append(_needs_segments)
         except Exception as exc:  # charged below to each rule that needed the segments
             failed.append((_needs_segments, exc))
-    if norm_command is not None and any(_needs_commands(r) for r in active):
+    if texts and any(_needs_commands(r) for r in active):
         try:
-            commands = _by_program(parse_commands(norm_command))
+            commands = _by_program([c for text in texts for c in parse_commands(text)])
         except NestedTooDeep:
             too_deep.append(_needs_commands)
         except Exception as exc:  # charged below to each rule that needed the commands
@@ -648,7 +776,7 @@ def decide(call: dict, rules: list[Rule], state: Any = None) -> Decision:
             for needs, error in failed:
                 if needs(rule):
                     raise error
-            fired = _rule_matches(rule, tool, norm_command, segments, norm_paths, commands)
+            fired = _rule_matches(rule, tool, texts, segments, paths, commands)
         except Exception as exc:  # a broken rule must not read as allow
             kind = type(exc).__name__
             if rule.action == "block":

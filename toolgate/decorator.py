@@ -6,7 +6,7 @@ import functools
 import inspect
 import sys
 
-from .engine import decide, load_rules
+from .engine import FIELDS, decide, load_rules
 from .types import Blocked
 
 
@@ -21,11 +21,24 @@ def guard(rules):
 
     def decorate(func):
         signature = inspect.signature(func)
+        kinds = {name: p.kind for name, p in signature.parameters.items()}
+        # the name of **kwargs, whose entries are fields of the call too
+        rest = next((n for n, k in kinds.items() if k is inspect.Parameter.VAR_KEYWORD), None)
+        named = (n for n, k in kinds.items() if k is not inspect.Parameter.VAR_POSITIONAL)
+        if rest is None and not any(name in FIELDS for name in named):
+            print(
+                f"toolgate: warning: {func.__name__} has no parameter named "
+                f"{', '.join(FIELDS[:-1])} or {FIELDS[-1]}, so no rule can check it",
+                file=sys.stderr,
+            )
 
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
             try:
                 tool_input = dict(signature.bind(*args, **kwargs).arguments)
+                if rest in tool_input:
+                    extra = tool_input.pop(rest)
+                    tool_input = {**extra, **tool_input}
             except TypeError:
                 tool_input = dict(kwargs)
             result = decide({"tool": func.__name__, "input": tool_input}, loaded)

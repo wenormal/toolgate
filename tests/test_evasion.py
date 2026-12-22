@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from toolgate.engine import decide, load_rules
 from toolgate.normalize import normalize, split_command
 
@@ -37,3 +39,32 @@ def test_split_command_forms():
 def test_substitution_hides_nothing():
     assert decide(bash("echo $(rm -rf /tmp/x)"), RULES).rule_id == "anchored-rm"
     assert decide(bash("echo `rm -rf /tmp/x`"), RULES).rule_id == "anchored-rm"
+
+
+PACK = load_rules(Path(__file__).parents[1] / "toolgate" / "rules" / "default.yaml")
+
+
+@pytest.mark.parametrize(
+    "command, rule_id",
+    [
+        ("echo x > //etc/hosts", "no-protected-write"),
+        ("echo x > /tmp/../etc/hosts", "no-protected-write"),
+        ("cp x //etc/hosts", "no-protected-write"),
+        ("echo ＃ ; rm -rf build", "never-delete"),
+        ("echo ​# ; rm -rf build", "never-delete"),
+        ("cat ＜＜ x\nrm -rf build", "never-delete"),
+        ("echo ＇ ; rm -rf build ; echo ＇", "never-delete"),
+        ("echo ＂ ; rm -rf build ; echo ＂", "never-delete"),
+    ],
+)
+def test_a_word_hides_nothing(command, rule_id):
+    assert decide(bash(command), PACK).rule_id == rule_id
+
+
+def test_a_path_field_is_folded():
+    call = {"tool": "write_file", "input": {"path": "//etc/hosts"}}
+    assert decide(call, PACK).rule_id == "no-protected-write"
+
+
+def test_the_older_keys_read_both_texts():
+    assert decide(bash("echo ＇ ; git push --force ; echo ＇"), RULES).decision == "block"

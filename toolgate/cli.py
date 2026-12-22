@@ -13,7 +13,7 @@ from importlib import resources
 from pathlib import Path
 
 from . import __version__
-from .engine import _compile, _sets, decide, load_rules
+from .engine import FIELDS, _compile, _sets, decide, load_rules
 from .normalize import normalize
 from .shell import NestedTooDeep, parse_commands
 from .types import INPUT_CAP, RuleLoadError
@@ -121,9 +121,17 @@ def _cmd_check(args) -> int:
         call = json.loads(text)
     except ValueError as exc:
         return _error(f"input is not valid JSON: {exc}")
+    except RecursionError:
+        return _error("tool call is nested too deep to read")
     if not isinstance(call, dict) or "tool" not in call or "input" not in call:
         return _error('input needs a "tool" and an "input" field')
 
+    fields = call["input"]
+    if isinstance(fields, dict) and fields and all(fields.get(name) is None for name in FIELDS):
+        print(
+            "toolgate: note: no command or path field in this call, so no rule could check it",
+            file=sys.stderr,
+        )
     result = decide(call, rules)
     print(json.dumps(result.to_json(), separators=(",", ":")))
     if result.decision == "block":
@@ -226,6 +234,7 @@ def _worst_case_inputs(size: int) -> list[tuple[str, str]]:
         return (unit * (size // len(unit) + 1))[:size]
 
     short = "".join(f"a{n} b;" for n in range(size // 5))[:size]
+    documents = "".join(f"<<m{n}\nm{n}\n" for n in range(size // 8))[:size]
     return [
         ("many short commands", short),
         ("many pipes", fill("a|")),
@@ -234,6 +243,7 @@ def _worst_case_inputs(size: int) -> list[tuple[str, str]]:
         ("one long word", fill("a")),
         ("many home paths", fill("$HOME/ ")),
         ("deep nesting", fill("$(")),
+        ("many here-documents", documents),
     ]
 
 
@@ -271,7 +281,7 @@ def _patterns(rule) -> list:
     found = []
     for match in _sets(rule.match):
         for key, value in match.items():
-            if key == "programs":  # names, not patterns
+            if key in ("programs", "skip_values_of"):  # names, not patterns
                 continue
             flags = re.IGNORECASE if key == "tool" else 0
             for pattern in value if isinstance(value, list) else [value]:

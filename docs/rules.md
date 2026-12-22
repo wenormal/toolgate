@@ -2,7 +2,7 @@
 
 The default pack ships in `toolgate/rules/default.yaml`. It holds six block rules. Every rule has fixtures under `tests/fixtures/<rule id>/`: calls that must fire (`fire/`) and everyday calls that must stay quiet (`quiet/`). Run them with `python3 -m toolgate test`. Run `python3 tests/corpora/measure.py` for the wrong-block and catch rates on the two command sets.
 
-A rule reads a call in two ways. A shell command is parsed into the commands it runs, seeing through quotes and `$'...'` escapes, paths, wrappers such as `sudo`, `env`, `flock` and `xargs`, loops, substitutions, `find -exec`, `bash -c "..."`, `su -c "..."`, and text that `echo`, `printf` or a here-document pipes into a shell. Inside `[[ ... ]]` and `(( ... ))`, `<` and `>` compare and write nothing. A file tool call is read by its tool name and its `path` or `file_path` field. Words inside an echo string or a commit message are only words. A command nested more than four levels deep is blocked because it cannot be checked. A shell string, a substitution and a `find -exec` are each one level. A substitution that holds only plain commands is still read when it is one past the limit. Rules with the older keys `command_pattern` and `command_pattern_all` have the same limit on substitutions. Commands that are equal in program, arguments and redirects are checked once.
+A rule reads a call in two ways. A shell command is parsed into the commands it runs, seeing through quotes and `$'...'` escapes, paths, wrappers such as `sudo`, `env`, `flock` and `xargs`, loops, substitutions, `find -exec`, `bash -c "..."`, `su -c "..."`, and text that `echo`, `printf` or a here-document pipes into a shell. Inside `[[ ... ]]` and `(( ... ))`, `<` and `>` compare and write nothing. A file tool call is read by its tool name and its path fields. The fields read from `input` are `command` and `cmd` for a command, and `path`, `file_path`, `filepath`, `filename` and `file` for a path. Every one that is present is checked. An `input` that is not an object is blocked as `input-invalid`. A path is compared after `.`, `..` and repeated slashes are folded; an argument or redirect target is tried as written and folded. When folding lookalike characters changes a command, both texts are read and a rule fires on either. Words inside an echo string or a commit message are only words. A command nested more than four levels deep is blocked because it cannot be checked. A shell string, a substitution and a `find -exec` are each one level. A substitution that holds only plain commands is still read when it is one past the limit. Rules with the older keys `command_pattern` and `command_pattern_all` have the same limit on substitutions. Commands that are equal in program, arguments and redirects are checked once.
 
 A redirect on a whole group or loop, such as `(...) > out.txt`, `{ ...; } > out.txt` or `done > out.txt`, is read as its own command with the program name `{}`. A rule about `writes` or `reads` still sees it, so a group that writes to a system folder is blocked. When every command in the group is `:` or `true`, or there is none, the name is `""` as for a bare redirect, so `(true) > notes.txt` empties the file.
 
@@ -30,13 +30,19 @@ This is one short rule, as it reads in the pack without its git and rsync sets:
 | Key | Reads | Holds when |
 | --- | --- | --- |
 | `programs` | command | the program's base name is in the list; `""` is a bare redirect, `{}` a redirect on a group or loop |
-| `args` | command | every pattern is found in an argument, or in all of them joined by spaces |
+| `args` | command | every pattern is found in one argument |
+| `args_text` | command | every pattern is found in all the arguments joined by spaces |
+| `first_arg` | command | the pattern is found in the first argument not starting with `-` |
+| `files` | command | the pattern is found in an argument not starting with `-` after the first one, for programs that take a pattern or script first; in any of them when the pattern is given as `-eKEY`, `--regexp=KEY`, `--expression=KEY`, `-fFILE` or `--file=FILE` (for `jq` and `yq` only the long forms count) |
+| `target` | command | the pattern is found in what a copy or move writes: the value of `-t` or `--target-directory` when given, else the last argument not starting with `-` |
+| `without` | command | no pattern is found in any argument; needs another key that can match |
+| `skip_values_of` | command | not a test: the word after a named option, and the text after `=` of `--option=value`, are hidden from `args`, `args_text`, `first_arg`, `files`, `sources`, `target` and `last_arg`; needs another key that can match |
 | `sources` | command | the pattern is found in an argument a copy or move reads: each one not starting with `-` except the last, or every one of them when `-t` or `--target-directory` is given |
 | `last_arg` | command | the pattern is found in the last argument not starting with `-`, or in empty text if there is none |
 | `reads` | command | the pattern is found in a `<` target |
 | `writes` | command | the pattern is found in a `>` or `>>` target |
 | `overwrites` | command | the pattern is found in a `>` target; `>>` does not count |
-| `path` | file tool | the pattern is found in `path` or `file_path`, after `..` and doubled slashes are folded |
+| `path` | file tool | the pattern is found in a path field, after folding |
 | `tool` | file tool | the pattern is found in the tool name, ignoring case; needs `path` |
 
 All command keys in a set must hold on the same command. Patterns are Python regular expressions. The loader refuses a pattern with a nested repeat, and `tests/test_regex_safety.py` times each one on long input. The shipped patterns are 200 characters at most.
@@ -55,10 +61,12 @@ Kinds of command the pack does not catch:
 - A file tool whose name uses none of the words a rule looks for.
 - A secret or protected path with more than 999 characters in front of the name, or a tool name with more than 99 before its telling word.
 
+- A relative path that climbs out of the project (`../../etc/hosts`) is not resolved.
+
 Known wrong blocks:
 
 - `echo > file` counts as emptying. It leaves only a line break.
-- With `rsync` and `scp`, `-t` is read as naming the target, as for `cp`, so the file they write counts as read.
+- With `rsync` and `scp`, `-t` is read as naming the target, as for `cp`, so the file they write counts as read. A rule that uses `target` reads the word after `-t` as the target for them too.
 
 ## never-delete
 

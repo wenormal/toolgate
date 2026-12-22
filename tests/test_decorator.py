@@ -79,3 +79,41 @@ def test_bad_rules_raise_at_decoration_time():
         guard(rules=DATA / "bad_yaml.yaml")
     with pytest.raises(RuleLoadError):
         guard(rules=DATA / "nested_quantifier.yaml")
+
+
+def test_warns_when_no_parameter_can_be_checked(capsys):
+    @guard(rules=GATE)
+    def shell(script):
+        return "ran"
+
+    assert capsys.readouterr().err == (
+        "toolgate: warning: shell has no parameter named command, cmd, path, file_path, "
+        "filepath, filename or file, so no rule can check it\n"
+    )
+
+
+def test_no_warning_with_a_named_field_or_kwargs(capsys):
+    @guard(rules=GATE)
+    def shell(cmd):
+        return "ran"
+
+    with pytest.raises(Blocked):
+        shell("rm a.txt")
+
+    @guard(rules=GATE)
+    def shell(**kwargs):
+        return "ran"
+
+    with pytest.raises(Blocked):
+        shell(command="rm a.txt")
+    assert capsys.readouterr().err == ""
+
+
+def test_a_path_object_counts_as_its_text():
+    @guard(rules=GATE)
+    def shell(command):
+        return "ran"
+
+    with pytest.raises(Blocked) as info:
+        shell(command=Path("rm"))
+    assert info.value.rule_id == "never-delete"

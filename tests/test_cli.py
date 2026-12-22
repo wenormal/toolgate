@@ -76,3 +76,39 @@ def test_never_exits_1(monkeypatch, capsys):
     for stdin in ["", "x", json.dumps(ALLOW), json.dumps(BLOCK)]:
         code, _out, _err = run_check(monkeypatch, capsys, stdin)
         assert code in (0, 2)
+
+
+NOTE = "toolgate: note: no command or path field in this call, so no rule could check it\n"
+
+
+@pytest.mark.parametrize(
+    "tool_input, noted",
+    [({"script": "ls"}, True), ({"cmd": "ls"}, False), ({"filename": "a"}, False), ({}, False),
+     (None, False)],
+)
+def test_note_when_no_field_can_be_checked(monkeypatch, capsys, tool_input, noted):
+    code, out, err = run_check(monkeypatch, capsys, {"tool": "shell", "input": tool_input})
+    assert (code, json.loads(out)["decision"]) == (0, "allow")
+    assert err == (NOTE if noted else "")
+
+
+@pytest.mark.parametrize("tool_input", ["rm x", ["rm"], 3, False])
+def test_input_that_is_not_an_object_is_blocked(monkeypatch, capsys, tool_input):
+    code, out, _err = run_check(monkeypatch, capsys, {"tool": "shell", "input": tool_input})
+    assert (code, json.loads(out)["rule_id"]) == (2, "input-invalid")
+
+
+def test_every_field_that_is_present_is_checked(monkeypatch, capsys):
+    for field in ("command", "cmd"):
+        call = {"tool": "Bash", "input": {"command": "ls", field: "git push --force origin main"}}
+        assert run_check(monkeypatch, capsys, call)[0] == 2
+    for field in ("path", "file_path", "filepath", "filename", "file"):
+        call = {"tool": "Edit", "input": {field: "$HOME/app/.env"}}
+        assert json.loads(run_check(monkeypatch, capsys, call)[1])["decision"] == "warn"
+
+
+def test_json_nested_too_deep(monkeypatch, capsys):
+    text = '{"tool":"a","input":' + "[" * 100_000 + "]" * 100_000 + "}"
+    code, out, err = run_check(monkeypatch, capsys, text)
+    assert (code, out) == (2, "")
+    assert err == "toolgate: error: tool call is nested too deep to read\n"

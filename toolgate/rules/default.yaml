@@ -35,7 +35,7 @@ rules:
           args: ['^/dev/null$']
           overwrites: '^(?!/dev/(?:null|stdout|stderr|tty)$)'
         - programs: [truncate]
-          args: ['^(?:.{0,999} )?(?:-[a-z]*s ?|--size[= ])0+[KMG]?(?: |$)']
+          args_text: ['^(?:.{0,999} )?(?:-[a-z]*s ?|--size[= ])0+[KMG]?(?: |$)']
         - programs: [cp]
           args: ['^/dev/null$']
           last_arg: '^(?!/dev/)'
@@ -150,7 +150,7 @@ rules:
           path: '^(?:/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)(?:/|$)|(?:.{0,999}/)?\.git/)'
         # a download saved with -o or -O
         - programs: [curl, wget]
-          args: ['^(?:.{0,999} )?(?:-[a-zA-Z]*[oO] ?|--output(?:-document)?[= ])/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)/']
+          args_text: ['^(?:.{0,999} )?(?:-[a-zA-Z]*[oO] ?|--output(?:-document)?[= ])/(?:etc|usr|bin|sbin|boot|lib|lib64|sys|proc|System|Library)/']
     action: block
     message: Writing to a protected folder is blocked. Write inside the project folder instead.
     cite: docs/rules.md#no-protected-write
